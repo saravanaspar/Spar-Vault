@@ -101,6 +101,15 @@ class _EntryEditorState extends State<EntryEditor>
     }
   }
 
+  void _generatePassword(int length) {
+    widget.touch();
+    passwordRevealTimer?.cancel();
+    setState(() {
+      password.text = generatePassword(length: length);
+      passwordRevealed = false;
+    });
+  }
+
   void showError(String message, int target) {
     setState(() => error = message);
     sections.index = sectionKinds.indexOf(target);
@@ -341,16 +350,14 @@ class _EntryEditorState extends State<EntryEditor>
           runSpacing: 8,
           children: [
             TextButton.icon(
-              onPressed: () {
-                widget.touch();
-                passwordRevealTimer?.cancel();
-                setState(() {
-                  password.text = generatePassword();
-                  passwordRevealed = false;
-                });
-              },
+              onPressed: () => _generatePassword(12),
               icon: const Icon(Icons.auto_awesome),
-              label: const Text('Generate 24-character password'),
+              label: const Text('Generate 12-char password'),
+            ),
+            TextButton.icon(
+              onPressed: () => _generatePassword(20),
+              icon: const Icon(Icons.auto_awesome),
+              label: const Text('Generate 20-char password'),
             ),
             ValueListenableBuilder<TextEditingValue>(
               valueListenable: password,

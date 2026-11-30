@@ -127,14 +127,18 @@ void main() {
     expect(key.toString(), isNot(contains(key.display())));
   });
   test('generator meets length and character group requirements', () {
-    for (var i = 0; i < 50; i++) {
-      final password = generatePassword();
-      expect(password.length, 24);
-      for (final pattern in [r'[a-z]', r'[A-Z]', r'[0-9]', r'[^a-zA-Z0-9]']) {
-        expect(RegExp(pattern).hasMatch(password), isTrue);
+    for (final length in [12, 20]) {
+      for (var i = 0; i < 50; i++) {
+        final password = generatePassword(length: length);
+        expect(password.length, length);
+        for (final pattern in [r'[a-z]', r'[A-Z]', r'[0-9]', r'[^a-zA-Z0-9]']) {
+          expect(RegExp(pattern).hasMatch(password), isTrue);
+        }
       }
     }
+    expect(generatePassword().length, 20);
     expect(() => generatePassword(length: 8), throwsArgumentError);
+    expect(() => generatePassword(length: 11), throwsArgumentError);
     expect(RegExp(r'^[a-zA-Z0-9]+$').hasMatch(generatePassword(symbols: false)),
         isTrue);
   });

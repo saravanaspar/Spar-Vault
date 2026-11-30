@@ -114,19 +114,58 @@ class MainActivity : FlutterActivity() {
         }
     }
     override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,grants:IntArray){super.onRequestPermissionsResult(code,permissions,grants);if(code==4102){networkResult?.success(grants.firstOrNull()==android.content.pm.PackageManager.PERMISSION_GRANTED);networkResult=null}}
+    private var lastBackupMillis=0L
     private fun writeBackup(directory:String,snapshot:String,id:String) {
-        if(!Regex("^[a-f0-9]{32}$").matches(id)||snapshot.length>32*1024*1024||!snapshot.startsWith("{"))throw IllegalArgumentException()
+        val snapshotBytes=snapshot.toByteArray(Charsets.UTF_8)
+        if(!Regex("^[a-f0-9]{32}$").matches(id)||snapshotBytes.size>32*1024*1024||!snapshot.startsWith("{"))throw IllegalArgumentException()
         val tree=Uri.parse(directory)
         if(tree.scheme!="content"||contentResolver.persistedUriPermissions.none{it.uri==tree&&it.isWritePermission&&it.isReadPermission})throw SecurityException()
         val parent=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree))
-        val name="spar-auto-$id-${System.currentTimeMillis().toString().padStart(16,'0')}-${java.util.UUID.randomUUID()}.svlt"
-        val created=DocumentsContract.createDocument(contentResolver,parent,"application/json",name)?:throw IllegalStateException()
-        try{contentResolver.openOutputStream(created,"wt")?.use{it.write(snapshot.toByteArray(Charsets.UTF_8));it.flush()}?:throw IllegalStateException()}
+        val children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree))
+        // Match .svlt and any provider-appended suffixes (such as .svlt.json from earlier builds).
+        val pattern=Regex("^spar-auto-$id-[0-9]{16}-[a-f0-9-]{36}\\.svlt(?:\\.[A-Za-z0-9]+)?$")
+        fun listBackups(): List<Pair<String,String>> {
+            val files=mutableListOf<Pair<String,String>>()
+            contentResolver.query(children,arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME,DocumentsContract.Document.COLUMN_MIME_TYPE),null,null,null)?.use{c->
+                while(c.moveToNext()){
+                    val docId=c.getString(0)?:continue
+                    val displayName=c.getString(1)?:continue
+                    val mime=c.getString(2)?:""
+                    if(pattern.matches(displayName)&&mime!=DocumentsContract.Document.MIME_TYPE_DIR)files.add(displayName to docId)
+                }
+            }
+            return files.sortedByDescending{it.first}
+        }
+        fun prune(files: List<Pair<String,String>>) {
+            files.drop(7).forEach{DocumentsContract.deleteDocument(contentResolver,DocumentsContract.buildDocumentUriUsingTree(tree,it.second))}
+        }
+        val existing=listBackups()
+        if(existing.isNotEmpty()){
+            val latestUri=DocumentsContract.buildDocumentUriUsingTree(tree,existing.first().second)
+            val same=try{
+                contentResolver.openInputStream(latestUri)?.use{stream->
+                    val buf=ByteArray(snapshotBytes.size+1)
+                    var readTotal=0
+                    while(readTotal<buf.size){
+                        val n=stream.read(buf,readTotal,buf.size-readTotal)
+                        if(n<=0)break
+                        readTotal+=n
+                    }
+                    readTotal==snapshotBytes.size&&(0 until readTotal).all{buf[it]==snapshotBytes[it]}
+                }?:false
+            }catch(_:Exception){false}
+            if(same){
+                prune(existing)
+                return
+            }
+        }
+        val ts=maxOf(System.currentTimeMillis(),lastBackupMillis+1)
+        lastBackupMillis=ts
+        val name="spar-auto-$id-${ts.toString().padStart(16,'0')}-${java.util.UUID.randomUUID()}.svlt"
+        val created=DocumentsContract.createDocument(contentResolver,parent,"application/x-spar-vault",name)?:throw IllegalStateException()
+        try{contentResolver.openOutputStream(created,"wt")?.use{it.write(snapshotBytes);it.flush()}?:throw IllegalStateException()}
         catch(e:Exception){try{DocumentsContract.deleteDocument(contentResolver,created)}catch(_:Exception){};throw e}
-        val pattern=Regex("^spar-auto-$id-[0-9]{16}-[a-f0-9-]{36}\\.svlt$")
-        val children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));val files=mutableListOf<Pair<String,String>>()
-        contentResolver.query(children,arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME,DocumentsContract.Document.COLUMN_MIME_TYPE),null,null,null)?.use{c->while(c.moveToNext()){if(pattern.matches(c.getString(1))&&c.getString(2)!="vnd.android.document/directory")files.add(c.getString(1) to c.getString(0))}}
-        files.sortedByDescending{it.first}.drop(5).forEach{DocumentsContract.deleteDocument(contentResolver,DocumentsContract.buildDocumentUriUsingTree(tree,it.second))}
+        prune(listBackups())
     }
     override fun onDestroy(){nearby.stop();qr.dispose();biometric.dispose();deviceLock.dispose();AutofillCache.clear();directoryResult?.success(null);directoryResult=null;networkResult?.success(false);networkResult=null;autofillResult?.success(false);autofillResult=null;setupResult?.success(false);setupResult=null;super.onDestroy()}
 }
