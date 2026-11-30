@@ -2,6 +2,17 @@
 
 Notable changes to Spar Vault are recorded here, newest first. The entries below summarize the recorded source updates from 0.2.0 onward.
 
+## 0.2.8
+
+### Changed
+
+- Replaced the fixed 24-character password generator option in the login editor with **12-character** and **20-character** generation options (`generatePassword` now accepts lengths from 12 to 128, defaulting to 20).
+- Increased automatic encrypted backup retention from 5 to **7** copies across Android, desktop, and browser storage, and skipped redundant writes when the latest copy already matches the current vault snapshot.
+
+### Fixed
+
+- Fixed Android automatic backup filename creation (`application/x-spar-vault` instead of `application/json`) so Storage Access Framework providers do not append `.json` and bypass rotation cleanup; cleanup also prunes previously created `.svlt.*` auto-backup files.
+
 ## 0.2.7
 
 ### Changed

@@ -39,18 +39,42 @@ window.sparBackupChoose=async()=>{
   }
   return 'browser-storage'; // UI requires an explicit warning and manual export.
 };
+let sparLastBackupTs=0;
 window.sparBackupWrite=async(directory,snapshot,id)=>{
   if(!/^[a-f0-9]{32}$/.test(id)||typeof snapshot!=='string'||snapshot.length>33554432)throw Error('Invalid encrypted backup');
-  const prefix=`spar-auto-${id}-`,name=`${prefix}${Date.now().toString().padStart(16,'0')}-${crypto.randomUUID()}.svlt`;
+  const prefix=`spar-auto-${id}-`;
+  const ts=Math.max(Date.now(),sparLastBackupTs+1);sparLastBackupTs=ts;
+  const name=`${prefix}${ts.toString().padStart(16,'0')}-${crypto.randomUUID()}.svlt`;
   if(directory==='browser-directory'){
     const handle=await backupTx('settings','readonly',(s,set)=>{const r=s.get('directory');r.onsuccess=()=>set(r.result);});
     if(!handle||await handle.queryPermission({mode:'readwrite'})!=='granted')throw Error('Select the backup folder again to grant access');
+    const names=[];for await(const [n,h] of handle.entries()){if(h.kind==='file'&&n.startsWith(prefix)&&/^spar-auto-[a-f0-9]{32}-[0-9]{16}-[a-f0-9-]{36}\.svlt$/.test(n))names.push(n);}
+    names.sort().reverse();
+    if(names.length>0){
+      const latest=await(await(await handle.getFileHandle(names[0])).getFile()).text().catch(()=>null);
+      if(latest===snapshot){for(const n of names.slice(7))await handle.removeEntry(n);return;}
+    }
     const file=await handle.getFileHandle(name,{create:true});const writer=await file.createWritable();
     try{await writer.write(new Blob([snapshot],{type:'application/json'}));await writer.close();}catch(e){await writer.abort().catch(()=>{});throw e;}
-    const names=[];for await(const [n,h] of handle.entries()){if(h.kind==='file'&&n.startsWith(prefix)&&/^spar-auto-[a-f0-9]{32}-[0-9]{16}-[a-f0-9-]{36}\.svlt$/.test(n))names.push(n);}
-    names.sort().reverse();for(const n of names.slice(5))await handle.removeEntry(n);
+    names.push(name);names.sort().reverse();
+    for(const n of names.slice(7))await handle.removeEntry(n);
   }else if(directory==='browser-storage'){
-    await backupTx('copies','readwrite',(s)=>{s.put(snapshot,name);const r=s.getAllKeys();r.onsuccess=()=>{r.result.filter(k=>typeof k==='string'&&k.startsWith(prefix)).sort().reverse().slice(5).forEach(k=>s.delete(k));};});
+    await backupTx('copies','readwrite',(s)=>{
+      const r=s.getAllKeys();
+      r.onsuccess=()=>{
+        const keys=r.result.filter(k=>typeof k==='string'&&k.startsWith(prefix)).sort().reverse();
+        if(keys.length>0){
+          const latestReq=s.get(keys[0]);
+          latestReq.onsuccess=()=>{
+            if(latestReq.result===snapshot){keys.slice(7).forEach(k=>s.delete(k));return;}
+            s.put(snapshot,name);
+            [name,...keys].sort().reverse().slice(7).forEach(k=>s.delete(k));
+          };
+        }else{
+          s.put(snapshot,name);
+        }
+      };
+    });
   }else throw Error('Choose a backup location first');
 };
 window.sparBackupList=async(id)=>{

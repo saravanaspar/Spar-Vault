@@ -67,9 +67,9 @@ class MasterKey {
   String toString() => 'MasterKey(<redacted>)';
 }
 
-String generatePassword({int length = 24, bool symbols = true}) {
-  if (length < 16 || length > 128) {
-    throw ArgumentError('Password length must be between 16 and 128.');
+String generatePassword({int length = 20, bool symbols = true}) {
+  if (length < 12 || length > 128) {
+    throw ArgumentError('Password length must be between 12 and 128.');
   }
   const lower = 'abcdefghijklmnopqrstuvwxyz';
   const upper = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';

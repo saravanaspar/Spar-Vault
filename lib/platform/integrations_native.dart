@@ -234,6 +234,9 @@ class PlatformIntegrations {
     );
   }
 
+  static const _maxAutoBackups = 7;
+  static int _lastBackupMicros = 0;
+
   Future<void> writeBackup(String directory, String snapshot, String id) async {
     VaultBundle.parse(snapshot);
     checkId(id);
@@ -249,8 +252,43 @@ class PlatformIntegrations {
     if (!await dir.exists()) {
       throw const FileSystemException('Backup folder unavailable.');
     }
-    final name =
-        'spar-auto-$id-${DateTime.now().toUtc().microsecondsSinceEpoch}-${randomId().substring(0, 8)}.svlt';
+    final pattern = RegExp('^spar-auto-$id-([0-9]+)-[a-f0-9]{8}\\.svlt\$');
+    final existing = <({File file, int timestamp})>[];
+    await for (final entity in dir.list(followLinks: false)) {
+      if (entity is! File) continue;
+      final match = pattern.firstMatch(
+        entity.path.split(Platform.pathSeparator).last,
+      );
+      if (match == null) continue;
+      final timestamp = int.tryParse(match.group(1)!);
+      if (timestamp != null) {
+        existing.add((file: entity, timestamp: timestamp));
+      }
+    }
+    existing.sort((a, b) {
+      final byTime = b.timestamp.compareTo(a.timestamp);
+      return byTime != 0 ? byTime : b.file.path.compareTo(a.file.path);
+    });
+    if (existing.isNotEmpty) {
+      try {
+        final latest = existing.first.file;
+        if (await latest.length() <= maxEnvelopeBytes &&
+            await latest.readAsString() == snapshot) {
+          for (final old in existing.skip(_maxAutoBackups)) {
+            await old.file.delete();
+          }
+          return;
+        }
+      } catch (_) {
+        /* Proceed to write a fresh copy if the newest file cannot be read. */
+      }
+    }
+    final nowMicros = DateTime.now().toUtc().microsecondsSinceEpoch;
+    final timestamp = nowMicros > _lastBackupMicros
+        ? nowMicros
+        : _lastBackupMicros + 1;
+    _lastBackupMicros = timestamp;
+    final name = 'spar-auto-$id-$timestamp-${randomId().substring(0, 8)}.svlt';
     final file = File('${dir.path}${Platform.pathSeparator}$name');
     await file.create(exclusive: true);
     if (Platform.isLinux || Platform.isMacOS) {
@@ -266,19 +304,13 @@ class PlatformIntegrations {
       if (await file.exists()) await file.delete();
       rethrow;
     }
-    final pattern = RegExp('^spar-auto-$id-[0-9]+-[a-f0-9]{8}\\.svlt\$');
-    final files = await dir
-        .list(followLinks: false)
-        .where(
-          (e) =>
-              e is File &&
-              pattern.hasMatch(e.path.split(Platform.pathSeparator).last),
-        )
-        .cast<File>()
-        .toList();
-    files.sort((a, b) => b.path.compareTo(a.path));
-    for (final old in files.skip(5)) {
-      await old.delete();
+    existing.add((file: file, timestamp: timestamp));
+    existing.sort((a, b) {
+      final byTime = b.timestamp.compareTo(a.timestamp);
+      return byTime != 0 ? byTime : b.file.path.compareTo(a.file.path);
+    });
+    for (final old in existing.skip(_maxAutoBackups)) {
+      await old.file.delete();
     }
   }
 }

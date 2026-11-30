@@ -111,14 +111,21 @@ void main() {
             .onPressed,
         isNull,
       );
-      await tester.ensureVisible(find.text('Generate 24-character password'));
-      await tester.tap(find.text('Generate 24-character password'));
+      await tester.ensureVisible(find.text('Generate 12-char password'));
+      await tester.tap(find.text('Generate 12-char password'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(editorField('Password')).controller!.text.length,
+        12,
+      );
+      await tester.ensureVisible(find.text('Generate 20-char password'));
+      await tester.tap(find.text('Generate 20-char password'));
       await tester.pumpAndSettle();
       final generated = tester
           .widget<TextField>(editorField('Password'))
           .controller!
           .text;
-      expect(generated.length, 24);
+      expect(generated.length, 20);
       expect(
         tester.widget<TextField>(editorField('Password')).obscureText,
         isTrue,

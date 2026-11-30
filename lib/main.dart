@@ -1211,7 +1211,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     if (dir == 'browser-storage' &&
         !await _confirm(
           'Browser backup copies',
-          'Your browser cannot write to a selected folder. These five encrypted copies live in the same browser storage and will also disappear if site data is cleared. Export independent backups regularly.',
+          'Your browser cannot write to a selected folder. These seven encrypted copies live in the same browser storage and will also disappear if site data is cleared. Export independent backups regularly.',
         )) {
       return;
     }
@@ -2498,7 +2498,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
               Expanded(
                 child: Text(
                   vault.preferences.backupEnabled
-                      ? 'Automatic backups enabled • retains the latest 5 encrypted copies for this vault.'
+                      ? 'Automatic backups enabled • retains the latest 7 encrypted copies for this vault.'
                       : 'Automatic backups disabled. Select a private folder to enable.',
                   style: const TextStyle(fontSize: 13),
                 ),
@@ -2972,7 +2972,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
           ),
           const SizedBox(height: 12),
           const Text(
-            'Spar Vault 0.2.7+10 • No telemetry • No provider recovery\nAttachments, old passwords, codes and settings are encrypted inside the vault. Managed runtimes cannot guarantee erasure of immutable strings or copies made by the OS.',
+            'Spar Vault 0.2.8+11 • No telemetry • No provider recovery\nAttachments, old passwords, codes and settings are encrypted inside the vault. Managed runtimes cannot guarantee erasure of immutable strings or copies made by the OS.',
             style: TextStyle(fontSize: 12, color: dimText, height: 1.5),
             textAlign: TextAlign.center,
           ),
@@ -2980,7 +2980,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
             onPressed: () => showLicensePage(
               context: context,
               applicationName: 'Spar Vault',
-              applicationVersion: '0.2.7+10',
+              applicationVersion: '0.2.8+11',
             ),
             child: const Text('Open-source licenses'),
           ),
