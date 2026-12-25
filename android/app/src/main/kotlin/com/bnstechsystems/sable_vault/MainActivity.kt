@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.provider.DocumentsContract
 import android.provider.Settings
 import android.view.WindowManager
 import android.view.autofill.AutofillManager
@@ -12,6 +11,9 @@ import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 class MainActivity : FlutterActivity() {
     private val biometric by lazy { BiometricKey(this) }
@@ -19,6 +21,9 @@ class MainActivity : FlutterActivity() {
     private val qr by lazy { AndroidQr(this) }
     private val nearby by lazy { AndroidNearby(this) }
     private val updater by lazy { AppUpdater(this) }
+    private val backup by lazy { AndroidBackup(applicationContext.contentResolver) }
+    // One task at a time, off the main thread: a slow or full folder must not freeze the app.
+    private val folderWork = ThreadPoolExecutor(1, 1, 0L, TimeUnit.SECONDS, LinkedBlockingQueue())
     private var networkResult: MethodChannel.Result?=null
     private var directoryResult: MethodChannel.Result?=null
     private var autofillResult: MethodChannel.Result?=null
@@ -57,13 +62,23 @@ class MainActivity : FlutterActivity() {
                     "localNetworkPermission"->{val permission="android.permission.ACCESS_LOCAL_NETWORK";if(android.os.Build.VERSION.SDK_INT<37||checkSelfPermission(permission)==android.content.pm.PackageManager.PERMISSION_GRANTED)result.success(true)else {if(networkResult!=null)throw IllegalStateException();networkResult=result;requestPermissions(arrayOf(permission),4102)}}
                     "requestAutofill"->requestAutofill(result)
                     "chooseBackupDirectory", "chooseKeyDirectory"->{if(directoryResult!=null)throw IllegalStateException();directoryResult=result;try{startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),4101)}catch(error:Exception){directoryResult=null;throw error}}
-                    "writeMasterKey"->{AndroidKeyFile(contentResolver).write(call.argument<String>("directory")?:"",call.argument<ByteArray>("bytes")?:byteArrayOf());result.success(null)}
-                    "writeBackup"->{writeBackup(call.argument<String>("directory")?:"",call.argument<String>("snapshot")?:"",call.argument<String>("vaultId")?:"");result.success(null)}
+                    "writeMasterKey"->{val directory=call.argument<String>("directory")?:"";val bytes=call.argument<ByteArray>("bytes")?:byteArrayOf()
+                        inFolder(result,{AndroidKeyFile(applicationContext.contentResolver).write(directory,bytes)})}
+                    "writeBackup"->{val directory=call.argument<String>("directory")?:"";val snapshot=call.argument<String>("snapshot")?:"";val id=call.argument<String>("vaultId")?:""
+                        // The copy is reported as saved first. Cleaning up steps aside for anything newer.
+                        inFolder(result,{backup.write(directory,snapshot,id)},{backup.clean(directory,id){folderWork.isShutdown||folderWork.queue.isNotEmpty()}})}
                     else->result.notImplemented()
                 }
-            }catch(_:SecurityException){result.error("permission","Android blocked this operation. Review app permissions or select the backup folder again.",null)}
-            catch(_:Exception){result.error("failed","Android could not complete this operation. Retry or use your vault password/key or manual backup.",null)}
+            }catch(error:Exception){fail(result,error)}
         }
+    }
+    private fun fail(result:MethodChannel.Result,error:Exception) =
+        if(error is SecurityException)result.error("permission","Android blocked this operation. Review app permissions or select the backup folder again.",null)
+        else result.error("failed","Android could not complete this operation. Retry or use your vault password/key or manual backup.",null)
+    private fun inFolder(result:MethodChannel.Result,work:()->Unit,afterwards:()->Unit={}) = folderWork.execute {
+        val error=try{work();null}catch(error:Exception){error}
+        runOnUiThread{if(error==null)result.success(null) else fail(result,error)}
+        if(error==null)try{afterwards()}catch(_:Exception){}
     }
     private fun autofillSupported() = Build.VERSION.SDK_INT>=26 && getSystemService(AutofillManager::class.java)?.isAutofillSupported==true
     private fun installedApps():List<Map<String,String>> {
@@ -116,58 +131,5 @@ class MainActivity : FlutterActivity() {
         }
     }
     override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,grants:IntArray){super.onRequestPermissionsResult(code,permissions,grants);if(code==4102){networkResult?.success(grants.firstOrNull()==android.content.pm.PackageManager.PERMISSION_GRANTED);networkResult=null}}
-    private var lastBackupMillis=0L
-    private fun writeBackup(directory:String,snapshot:String,id:String) {
-        val snapshotBytes=snapshot.toByteArray(Charsets.UTF_8)
-        if(!Regex("^[a-f0-9]{32}$").matches(id)||snapshotBytes.size>32*1024*1024||!snapshot.startsWith("{"))throw IllegalArgumentException()
-        val tree=Uri.parse(directory)
-        if(tree.scheme!="content"||contentResolver.persistedUriPermissions.none{it.uri==tree&&it.isWritePermission&&it.isReadPermission})throw SecurityException()
-        val parent=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree))
-        val children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree))
-        // Match .svlt and any provider-appended suffixes (such as .svlt.json from earlier builds).
-        val pattern=Regex("^spar-auto-$id-[0-9]{16}-[a-f0-9-]{36}\\.svlt(?:\\.[A-Za-z0-9]+)?$")
-        fun listBackups(): List<Pair<String,String>> {
-            val files=mutableListOf<Pair<String,String>>()
-            contentResolver.query(children,arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME,DocumentsContract.Document.COLUMN_MIME_TYPE),null,null,null)?.use{c->
-                while(c.moveToNext()){
-                    val docId=c.getString(0)?:continue
-                    val displayName=c.getString(1)?:continue
-                    val mime=c.getString(2)?:""
-                    if(pattern.matches(displayName)&&mime!=DocumentsContract.Document.MIME_TYPE_DIR)files.add(displayName to docId)
-                }
-            }
-            return files.sortedByDescending{it.first}
-        }
-        fun prune(files: List<Pair<String,String>>) {
-            files.drop(7).forEach{DocumentsContract.deleteDocument(contentResolver,DocumentsContract.buildDocumentUriUsingTree(tree,it.second))}
-        }
-        val existing=listBackups()
-        if(existing.isNotEmpty()){
-            val latestUri=DocumentsContract.buildDocumentUriUsingTree(tree,existing.first().second)
-            val same=try{
-                contentResolver.openInputStream(latestUri)?.use{stream->
-                    val buf=ByteArray(snapshotBytes.size+1)
-                    var readTotal=0
-                    while(readTotal<buf.size){
-                        val n=stream.read(buf,readTotal,buf.size-readTotal)
-                        if(n<=0)break
-                        readTotal+=n
-                    }
-                    readTotal==snapshotBytes.size&&(0 until readTotal).all{buf[it]==snapshotBytes[it]}
-                }?:false
-            }catch(_:Exception){false}
-            if(same){
-                prune(existing)
-                return
-            }
-        }
-        val ts=maxOf(System.currentTimeMillis(),lastBackupMillis+1)
-        lastBackupMillis=ts
-        val name="spar-auto-$id-${ts.toString().padStart(16,'0')}-${java.util.UUID.randomUUID()}.svlt"
-        val created=DocumentsContract.createDocument(contentResolver,parent,"application/x-spar-vault",name)?:throw IllegalStateException()
-        try{contentResolver.openOutputStream(created,"wt")?.use{it.write(snapshotBytes);it.flush()}?:throw IllegalStateException()}
-        catch(e:Exception){try{DocumentsContract.deleteDocument(contentResolver,created)}catch(_:Exception){};throw e}
-        prune(listBackups())
-    }
-    override fun onDestroy(){nearby.stop();updater.dispose();qr.dispose();biometric.dispose();deviceLock.dispose();AutofillCache.clear();directoryResult?.success(null);directoryResult=null;networkResult?.success(false);networkResult=null;autofillResult?.success(false);autofillResult=null;setupResult?.success(false);setupResult=null;super.onDestroy()}
+    override fun onDestroy(){folderWork.shutdown();nearby.stop();updater.dispose();qr.dispose();biometric.dispose();deviceLock.dispose();AutofillCache.clear();directoryResult?.success(null);directoryResult=null;networkResult?.success(false);networkResult=null;autofillResult?.success(false);autofillResult=null;setupResult?.success(false);setupResult=null;super.onDestroy()}
 }

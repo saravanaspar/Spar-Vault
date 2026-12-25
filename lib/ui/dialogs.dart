@@ -356,17 +356,20 @@ class _RotateKeyDialogState extends State<RotateKeyDialog> {
   );
 }
 
+/// [code] is a cloud account, see [splitCloudAccount].
 typedef CloudConnection = ({String code, List<CloudCopy> copies});
 
-/// Asks for the owner's backup code and returns it once the cloud accepts it.
+/// Asks for the owner's backup code, and in apps also for the address of their
+/// site. Returns them once the cloud accepts the code.
 class CloudCodeDialog extends StatefulWidget {
   const CloudCodeDialog({
     super.key,
     required this.restoring,
     required this.touch,
     required this.connect,
+    this.askAddress = false,
   });
-  final bool restoring;
+  final bool restoring, askAddress;
   final VoidCallback touch;
 
   /// Null means the code was refused.
@@ -376,39 +379,49 @@ class CloudCodeDialog extends StatefulWidget {
 }
 
 class _CloudCodeDialogState extends State<CloudCodeDialog> {
-  final input = TextEditingController();
+  final input = TextEditingController(), address = TextEditingController();
   bool checking = false;
-  String? error;
+  String? error, addressError;
 
   Future<void> submit() async {
     if (checking) return;
     widget.touch();
     final code = normalizeBackupCode(input.text);
-    if (code == null) {
-      setState(() => error = 'The code has 20 letters and numbers.');
-      return;
-    }
+    final site = widget.askAddress ? normalizeSite(address.text) : null;
     setState(() {
-      checking = true;
-      error = null;
+      error = code == null ? 'The code has 20 letters and numbers.' : null;
+      addressError = widget.askAddress && site == null
+          ? 'Enter an address like vault.example.com.'
+          : null;
+      checking = error == null && addressError == null;
     });
-    String problem;
+    if (!checking) return;
+    final account = site == null ? code! : '$code@$site';
+    String? problem, addressProblem;
     try {
-      final copies = await widget.connect(code);
+      final copies = await widget.connect(account);
       // Locking may have closed this dialog while the check was running.
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       if (copies != null) {
-        Navigator.pop<CloudConnection>(context, (code: code, copies: copies));
+        Navigator.pop<CloudConnection>(context, (
+          code: account,
+          copies: copies,
+        ));
         return;
       }
       problem = 'That code was not accepted. Check it and try again.';
     } catch (_) {
-      problem = 'The cloud could not be reached. Check your connection.';
+      if (widget.askAddress) {
+        addressProblem = 'No cloud backup answered at this address. Check it and your connection.';
+      } else {
+        problem = 'The cloud could not be reached. Check your connection.';
+      }
     }
     if (mounted) {
       setState(() {
         checking = false;
         error = problem;
+        addressError = addressProblem;
       });
     }
   }
@@ -417,13 +430,14 @@ class _CloudCodeDialogState extends State<CloudCodeDialog> {
   void dispose() {
     input.clear();
     input.dispose();
+    address.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: dialogTitle(
-      widget.restoring ? 'Restore from the cloud' : 'Turn on cloud backup',
+      widget.restoring ? 'Restore from the cloud' : 'Turn on sync and backup',
       Icons.cloud_outlined,
     ),
     content: SizedBox(
@@ -433,15 +447,37 @@ class _CloudCodeDialogState extends State<CloudCodeDialog> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              widget.restoring
-                  ? 'Enter your backup code to see your copies. You also need the password or secure key of the vault. Cloud backup stays on afterwards.'
-                  : 'Enter your backup code. Only encrypted copies leave this device, and the code is kept inside your vault.',
+              widget.askAddress
+                  ? widget.restoring
+                        ? 'Enter the address of the Spar Vault site you host and its backup code. You also need the password or secure key of the vault. Sync stays on afterwards.'
+                        : 'Enter the address of the Spar Vault site you host and its backup code. Use the same ones on every device to keep them in sync. Only encrypted copies leave this device.'
+                  : widget.restoring
+                  ? 'Enter your backup code to see your copies. You also need the password or secure key of the vault. Sync stays on afterwards.'
+                  : 'Enter your backup code. Use the same one on every device to keep them in sync. Only encrypted copies leave this device.',
             ),
             const SizedBox(height: 20),
+            if (widget.askAddress) ...[
+              VField(
+                controller: address,
+                label: 'Site address',
+                autofocus: true,
+                keyboardType: TextInputType.url,
+                textInputAction: TextInputAction.next,
+                touch: widget.touch,
+                errorText: addressError,
+                helperText: 'For example vault.example.com',
+                onChanged: (_) {
+                  if (addressError != null) {
+                    setState(() => addressError = null);
+                  }
+                },
+              ),
+              const SizedBox(height: 14),
+            ],
             VField(
               controller: input,
               label: 'Backup code',
-              autofocus: true,
+              autofocus: !widget.askAddress,
               touch: widget.touch,
               errorText: error,
               onChanged: (_) {

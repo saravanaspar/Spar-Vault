@@ -95,15 +95,18 @@ window.sparBackupWrite=async(directory,snapshot,id)=>{
   if(directory==='browser-directory'){
     const handle=await backupTx('settings','readonly',(s,set)=>{const r=s.get('directory');r.onsuccess=()=>set(r.result);});
     if(!handle||await handle.queryPermission({mode:'readwrite'})!=='granted')throw Error('Select the backup folder again to grant access');
-    const names=[];for await(const [n,h] of handle.entries()){if(h.kind==='file'&&n.startsWith(prefix)&&/^spar-auto-[a-f0-9]{32}-[0-9]{16}-[a-f0-9-]{36}\.svlt$/.test(n))names.push(n);}
+    // Only .json files that this app named are automatic copies. The secure key,
+    // exported .svlt files and everything else in the folder are never deleted.
+    const names=[];for await(const [n,h] of handle.entries()){if(h.kind==='file'&&n.startsWith(prefix)&&/^spar-auto-[a-f0-9]{32}-[0-9]{16}-[a-f0-9-]{36}\.svlt\.json$/.test(n))names.push(n);}
     names.sort().reverse();
     if(names.length>0){
       const latest=await(await(await handle.getFileHandle(names[0])).getFile()).text().catch(()=>null);
       if(latest===snapshot){for(const n of names.slice(7))await handle.removeEntry(n);return;}
     }
-    const file=await handle.getFileHandle(name,{create:true});const writer=await file.createWritable();
+    const fileName=name+'.json';
+    const file=await handle.getFileHandle(fileName,{create:true});const writer=await file.createWritable();
     try{await writer.write(new Blob([snapshot],{type:'application/json'}));await writer.close();}catch(e){await writer.abort().catch(()=>{});throw e;}
-    names.push(name);names.sort().reverse();
+    names.push(fileName);names.sort().reverse();
     for(const n of names.slice(7))await handle.removeEntry(n);
   }else if(directory==='browser-storage'){
     await backupTx('copies','readwrite',(s)=>{

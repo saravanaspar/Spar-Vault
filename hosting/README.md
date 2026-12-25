@@ -1,6 +1,6 @@
 # Host your own web vault
 
-This folder runs the web vault on your own server, such as a Raspberry Pi with Docker, behind a Cloudflare Tunnel. It can also keep small encrypted backups in your Cloudflare account. No router ports are opened.
+This folder runs the web vault on your own server, such as a Raspberry Pi with Docker, behind a Cloudflare Tunnel. It can also sync your devices and keep small encrypted backups in your Cloudflare account. No router ports are opened.
 
 | Part | Where | What it does |
 | --- | --- | --- |
@@ -47,8 +47,10 @@ You need a domain on Cloudflare, Docker on the server, and `cloudflared`, Node.j
    SITE=vault.example.com SERVER=pi@pi.local hosting/deploy.sh
    ```
 
-## Cloud backup
+## Sync and cloud backup
 
-Turn it on in the app under **Backups**. Every change saves one encrypted copy, and an unchanged vault saves nothing. The service keeps the newest three copies, the last one from each of 7 recent days and the last one from each of 3 recent months, so there are never more than 13.
+In the web, Android or desktop app, open **Backups** and turn on **Your own cloud**. Apps ask for the address of your site and the backup code; the web app needs only the code. On another device, choose **Restore from the cloud** and open the same vault. Devices that hold the same vault then sync while they are open.
 
-To change the backup code, run `secret put BACKUP_CODE` again, then turn cloud backup off and on in the app.
+Every change saves one encrypted copy, and an unchanged vault saves nothing. The service keeps the newest three copies, the last one from each of 7 recent days and the last one from each of 3 recent months, so there are never more than 13.
+
+To change the backup code, run `secret put BACKUP_CODE` again, then turn the cloud off and on in each app.

@@ -82,13 +82,20 @@ class PlatformIntegrations {
   Future<bool> cloudAvailable() async =>
       (await _cloudAvailable().toDart).toDart;
 
+  /// The browser uses the site it is on.
+  bool get cloudNeedsAddress => false;
+
   /// Newest first. Null means the backup code was refused.
   Future<List<CloudCopy>?> cloudCopies(String code) async {
     final reply = (await _cloudList(code.toJS).toDart).toDart;
     if (reply == 'denied') return null;
     return [
       for (final copy in (jsonDecode(reply) as List).cast<Map>())
-        CloudCopy(copy['name'] as String, copy['size'] as int),
+        CloudCopy(
+          copy['name'] as String,
+          copy['size'] as int,
+          copy['nonce'] as String?,
+        ),
     ];
   }
 

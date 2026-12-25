@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -121,6 +122,13 @@ class VaultController extends ChangeNotifier {
   String? get encryptedBackup => _encrypted;
   String? get vaultId => _bundle?.header.vaultId;
   int get revision => _bundle?.header.revision ?? 0;
+
+  /// Different for every encrypted version, and readable without the key.
+  String? get nonce {
+    final nonce = _bundle?.header.nonce;
+    return nonce == null ? null : base64Encode(nonce);
+  }
+
   int get sessionEpoch => _epoch;
   Uint8List copyKeyForBiometrics() {
     if (!unlocked) throw const SessionExpired();
@@ -142,7 +150,13 @@ class VaultController extends ChangeNotifier {
     if (_disposed || _epoch != epoch) throw const SessionExpired();
   }
 
+  /// Set while [combine] works. Anything the user does waits for it.
+  Future<void>? _combining;
+
   Future<T> _operation<T>(Future<T> Function(int) action) async {
+    while (_combining != null) {
+      await _combining;
+    }
     if (_disposed) throw const SessionExpired();
     if (busy) throw StateError('Another vault operation is in progress.');
     busy = true;
@@ -156,10 +170,16 @@ class VaultController extends ChangeNotifier {
     }
   }
 
-  Future<T> _keyOperation<T>(MasterKey key, Future<T> Function(int) action) {
+  Future<T> _keyOperation<T>(
+    MasterKey key,
+    Future<T> Function(int) action,
+  ) async {
+    while (_combining != null) {
+      await _combining;
+    }
     if (busy || _disposed) {
       key.destroy();
-      return Future.error(const SessionExpired());
+      throw const SessionExpired();
     }
     return _operation(action);
   }
@@ -268,7 +288,12 @@ class VaultController extends ChangeNotifier {
     });
   }
 
-  Future<void> restoreVerified(VerifiedBackup verified) =>
+  /// With [asNewest], the restored items also win over newer versions of them
+  /// on other devices that sync.
+  Future<void> restoreVerified(
+    VerifiedBackup verified, {
+    bool asNewest = false,
+  }) =>
       _operation((epoch) async {
         final key = verified.key;
         if (key == null || verified.epoch != epoch) {
@@ -282,7 +307,16 @@ class VaultController extends ChangeNotifier {
           final prefs = verified.data.preferences;
           final restored = VaultData(
             createdAt: verified.data.createdAt,
-            entries: verified.data.entries,
+            entries: [
+              for (final entry in verified.data.entries)
+                asNewest
+                    ? entry.copyWith(
+                        updatedAt: _after(DateTime.now().toUtc(), [
+                          entry.updatedAt,
+                        ]),
+                      )
+                    : entry,
+            ],
             tombstones: verified.data.tombstones,
             preferences: VaultPreferences(
               idleMinutes: prefs.idleMinutes,
@@ -362,6 +396,12 @@ class VaultController extends ChangeNotifier {
   Future<void> upsert(VaultEntry entry) => _operation((epoch) async {
     if (!unlocked) throw const SessionExpired();
     final old = entries.where((e) => e.id == entry.id).firstOrNull;
+    entry = entry.copyWith(
+      updatedAt: _after(entry.updatedAt, [
+        old?.updatedAt,
+        _data!.tombstones[entry.id],
+      ]),
+    );
     if (entry.totp.isNotEmpty) {
       final config = TotpConfig.parse(entry.totp);
       config.destroy();
@@ -390,7 +430,10 @@ class VaultController extends ChangeNotifier {
   Future<void> delete(String id) => _operation((epoch) async {
     if (!unlocked) throw const SessionExpired();
     final tombstones = Map<String, DateTime>.from(_data!.tombstones)
-      ..[id] = DateTime.now().toUtc();
+      ..[id] = _after(DateTime.now().toUtc(), [
+        for (final entry in entries)
+          if (entry.id == id) entry.updatedAt,
+      ]);
     // Bound deletion metadata; old backups are never treated as proof of absence.
     if (tombstones.length > maxItems) {
       throw const FormatException(
@@ -504,6 +547,47 @@ class VaultController extends ChangeNotifier {
     final data = await _codec.open(bundle.vault, _key!);
     _check(epoch);
     return data;
+  }
+
+  /// Later than all of [before], even if this device's clock runs behind the
+  /// one that made them. Syncing keeps the latest version of an item.
+  static DateTime _after(DateTime time, List<DateTime?> before) {
+    for (final other in before) {
+      if (other != null && !time.isAfter(other)) {
+        time = other.add(const Duration(milliseconds: 1));
+      }
+    }
+    return time;
+  }
+
+  /// Takes in another device's version of this vault, and returns whether this
+  /// device has anything that version lacks. Nothing changes if it fails.
+  Future<bool> combine(String snapshot) async {
+    if (busy || _combining != null) {
+      throw StateError('Another vault operation is in progress.');
+    }
+    final epoch = _epoch, done = Completer<void>();
+    _combining = done.future;
+    try {
+      // Another window may have saved since this one last did.
+      final stored = await store.read();
+      _check(epoch);
+      if (stored == null || !unlocked) throw const SessionExpired();
+      if (stored != _encrypted) {
+        final data = await _codec.open(VaultBundle.parse(stored).vault, _key!);
+        _check(epoch);
+        _data = data;
+        _setSnapshot(stored);
+      }
+      final incoming = await _incoming(snapshot, epoch);
+      final both = combineVaults(_data!, incoming);
+      if (!sameItems(both, _data!)) await _commit(both, epoch);
+      return !sameItems(both, incoming);
+    } finally {
+      _combining = null;
+      done.complete();
+      if (!_disposed) notifyListeners();
+    }
   }
 
   Future<MergePreview> previewMerge(String snapshot) =>

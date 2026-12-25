@@ -2,6 +2,26 @@
 
 Notable changes to Spar Vault are recorded here, newest first. The entries below summarize the recorded source updates from 0.2.0 onward.
 
+## 0.2.10
+
+### Added
+
+- Sync between your devices, through a Spar Vault site that you host. It is on whenever a device uses your cloud: changes go up at once, and other open devices take them in within about half a minute. The newer edit of an item wins, and the other password stays in the item's history.
+- The Android and desktop apps can use your own cloud too. Enter the address of your site and your backup code under Backups. The app has no server built in.
+- Restoring an older cloud copy says what happens on your other devices, and asks first.
+
+### Changed
+
+- Backups shows one clear choice: your own cloud, or a folder on this device.
+- With phone lock or fingerprint unlock turned on, the app opens straight to that prompt. The password and secure key appear after you dismiss it.
+- New automatic copies in a folder end in `.svlt.json`. Cleaning up deletes only older automatic `.json` copies of the same vault, never a secure key, a `.svlt` file or anything else.
+- Replacing the secure key first takes in changes from your other devices.
+
+### Fixed
+
+- Android: choosing a backup folder with many old copies froze the app until Android closed it. Folder work no longer blocks the app.
+- A copy counts as saved as soon as it is written, even if an old one cannot be deleted.
+
 ## 0.2.9
 
 ### Added

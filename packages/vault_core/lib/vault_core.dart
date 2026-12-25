@@ -11,5 +11,6 @@ export 'src/transfer.dart';
 export 'src/authenticator_import.dart';
 export 'src/nearby.dart';
 export 'src/update.dart';
+export 'src/sync.dart';
 
 export 'src/system_key.dart';

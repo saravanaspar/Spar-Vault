@@ -56,6 +56,7 @@ test('a copy can be saved, listed and read back unchanged', async () => {
   const {copies} = await (await send('GET', '')).json();
   assert.equal(copies.length, 1);
   assert.equal(copies[0].size, snapshot(1).length);
+  assert.equal(copies[0].nonce, JSON.parse(JSON.parse(snapshot(1)).vault).nonce);
   const read = await send('GET', copies[0].name);
   assert.equal(await read.text(), snapshot(1));
   assert.equal(read.headers.get('cache-control'), 'no-store');

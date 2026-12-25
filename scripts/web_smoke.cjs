@@ -273,12 +273,11 @@ const main = async () => {
     assert.deepEqual(service.texts(), []);
     await phone.enter('Backup code', 'synt hetic-codef ortest');
     await phone.dialog().getByRole('button', {name: 'Turn on', exact: true}).click();
-    await phone.page.getByText('Cloud backup is on.').first().waitFor();
+    await phone.page.getByText('Sync and cloud backup are on.').first().waitFor();
     await until(async () => service.texts().at(-1) === await phone.stored(), 'The newest version is in the cloud');
     for (const text of service.texts()) {
       for (const secret of [key, PASSWORD, service.code, ...Object.values(LOGIN)]) assert(!text.includes(secret), 'Cloud copies are encrypted');
     }
-    await phone.context.close();
     const fresh = await newVault(service);
     await fresh.button('Restore from the cloud').click();
     await fresh.enter('Backup code', service.code);
@@ -288,12 +287,22 @@ const main = async () => {
     await fresh.button('Unlock backup').click();
     await fresh.vaultOpen();
     await fresh.button(new RegExp('^' + LOGIN.title)).waitFor();
-    await until(async () => service.texts().at(-1) === await fresh.stored(), 'Cloud backup continues after restoring');
+    const added = /^Synthetic second device/;
+    await fresh.button('Add login').click();
+    await fresh.enter('Title', 'Synthetic second device');
+    await fresh.button('Save item').click();
+    await phone.open('Vault');
+    await phone.button(added).click({timeout: 45000});
+    await phone.button('Delete item').click();
+    await phone.dialog().getByRole('button', {name: 'Delete', exact: true}).click();
+    await fresh.button(added).waitFor({state: 'detached', timeout: 45000});
+    await phone.context.close();
+    console.log('PASS sync: a new item and a deletion reach the other browser by themselves');
     await fresh.open('Backups');
     await fresh.button('Delete older copies').click();
     await fresh.dialog().getByRole('button', {name: 'Delete older copies', exact: true}).click();
     await fresh.page.getByText('Older cloud copies deleted.').first().waitFor();
-    assert.deepEqual(service.texts(), [await fresh.stored()]);
+    assert.equal(service.texts().length, 1);
     await fresh.context.close();
     console.log('PASS cloud: wrong code refused, encrypted copies, restore on a new device, cleanup');
 

@@ -26,7 +26,8 @@ class AndroidIntegrations extends PlatformIntegrations {
   int setupRequests = 0,
       autofillRequests = 0,
       cancellations = 0,
-      enrollments = 0;
+      enrollments = 0,
+      prompts = 0;
   Completer<void>? enrollment;
   Completer<Uint8List?>? unlocking;
   Uint8List? passedKey;
@@ -83,7 +84,11 @@ class AndroidIntegrations extends PlatformIntegrations {
   }
 
   @override
-  Future<Uint8List?> unlockDevice(String id) async => unlocking?.future;
+  Future<Uint8List?> unlockDevice(String id) async {
+    prompts++;
+    return unlocking?.future;
+  }
+
   @override
   Future<void> cancelBiometric() async {
     cancellations++;
@@ -328,8 +333,8 @@ void main() {
       await tester.pumpWidget(
         SparVaultApp(store: store, integrations: integrations),
       );
+      // The prompt opened by itself.
       await tester.pumpAndSettle();
-      await click(tester, 'Unlock with System lock');
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       await tester.pump();
       final bytes = key.copyBytes();
@@ -341,6 +346,80 @@ void main() {
       expect(find.text('Private account'), findsOneWidget);
       expect(bytes.every((b) => b == 0), isTrue);
       expect(store.value, encrypted);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      key.destroy();
+    },
+  );
+
+  testWidgets(
+    'phone unlock comes first and the key only after it is dismissed',
+    (tester) async {
+      await wide(tester);
+      final key = MasterKey.generate(),
+          integrations = AndroidIntegrations()
+            ..deviceBound = true
+            ..unlocking = Completer<Uint8List?>();
+      void state(AppLifecycleState value) =>
+          tester.binding.handleAppLifecycleStateChanged(value);
+      Future<void> leaveAndReturn() async {
+        for (final value in [
+          AppLifecycleState.inactive,
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ]) {
+          state(value);
+        }
+        await tester.pumpAndSettle();
+      }
+
+      await tester.pumpWidget(
+        SparVaultApp(
+          store: await seed(key, strict: true),
+          integrations: integrations,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(integrations.prompts, 1);
+      expect(find.byType(TextField), findsNothing);
+
+      // The prompt itself covers the app; closing it must not reopen it.
+      state(AppLifecycleState.inactive);
+      integrations.unlocking!.completeError(
+        PlatformException(code: 'cancelled', message: 'Cancelled.'),
+      );
+      await tester.pump();
+      state(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(integrations.prompts, 1);
+      expect(find.text('Unlock vault'), findsOneWidget);
+      expect(find.text('Cancelled.'), findsNothing);
+
+      // Opening the app again asks the phone first again.
+      integrations.unlocking = Completer<Uint8List?>();
+      await leaveAndReturn();
+      expect(integrations.prompts, 2);
+      integrations.unlocking!.complete(key.copyBytes());
+      await tester.pumpAndSettle();
+      expect(find.text('Private account'), findsOneWidget);
+
+      // A lock by hand hides the key field, but waits for a tap.
+      integrations.unlocking = null;
+      await tester.tap(find.byTooltip('Lock vault (Ctrl+L)'));
+      await tester.pumpAndSettle();
+      expect(integrations.prompts, 2);
+      expect(find.byType(TextField), findsNothing);
+      await click(tester, 'Use secure key');
+      await unlock(tester, key);
+      expect(find.text('Private account'), findsOneWidget);
+
+      // Leaving locks this vault, and returning prompts at once.
+      await leaveAndReturn();
+      expect(integrations.prompts, 3);
+      expect(find.text('Private account'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       key.destroy();
@@ -360,7 +439,6 @@ void main() {
       SparVaultApp(store: store, integrations: integrations),
     );
     await tester.pumpAndSettle();
-    await click(tester, 'Unlock with System lock');
     final raw = key.copyBytes();
     integrations.unlocking!.complete(raw.asUnmodifiableView());
     await tester.pumpAndSettle();

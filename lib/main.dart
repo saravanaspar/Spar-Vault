@@ -114,8 +114,15 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
   bool backupRetryBlocked = false, backupReminderHidden = false;
   bool? storageProtected;
   bool cloudAvailable = false;
+  // The device's own prompt comes first; the password and key wait behind it.
+  bool quickUnlockOffered = false, otherUnlockShown = false;
+  int runningTasks = 0;
   (String, ToastKind)? heldMessage;
-  Timer? backupRetryTimer;
+  Timer? backupRetryTimer, syncTimer;
+  // What this unlocked session knows about the cloud.
+  Future<void>? syncRun;
+  String? combinedCopy, uploadedNonce, syncedSnapshot;
+  bool syncPaused = false, syncAgain = false;
   bool acknowledged = false,
       wasUnlocked = false,
       passwordMode = false,
@@ -157,6 +164,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
         if (!mounted) return;
         setState(() => startupError = null);
         _focusUnlock();
+        _offerQuickUnlock();
       }
     } catch (_) {
       if (mounted) {
@@ -189,7 +197,8 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     if (mounted) setState(() => storageProtected = value);
   }
 
-  /// The backup code while cloud backup is on. It lives in the encrypted vault.
+  /// The cloud account while cloud backup is on: the backup code, and in apps
+  /// the site it belongs to. It lives in the encrypted vault.
   String? get _cloudCode {
     final prefs = vault.preferences;
     return prefs.backupEnabled && prefs.backupDirectory.startsWith('cloud:')
@@ -207,8 +216,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
   void _focusUnlock() {
     if (defaultTargetPlatform == TargetPlatform.android ||
         defaultTargetPlatform == TargetPlatform.iOS ||
-        biometricReady ||
-        deviceUnlockReady) {
+        _quickUnlockReady) {
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -223,6 +231,50 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     });
   }
 
+  bool get _quickUnlockReady => biometricReady || deviceUnlockReady;
+
+  /// Opens the phone lock or fingerprint prompt by itself, once each time the
+  /// locked app is opened. Dismissing it shows the password and key fields.
+  void _offerQuickUnlock() {
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (!mounted ||
+        !integrations.isAndroid ||
+        quickUnlockOffered ||
+        !_quickUnlockReady ||
+        deviceSecurity.authentication(deviceUnlockReady) != 'ready' ||
+        (state != null && state != AppLifecycleState.resumed) ||
+        !vault.initialized ||
+        !vault.hasVault ||
+        vault.unlocked ||
+        vault.busy ||
+        generated != null ||
+        runningTasks > 0 ||
+        Navigator.of(context).canPop()) {
+      return;
+    }
+    quickUnlockOffered = true;
+    // System lock also accepts an enrolled fingerprint.
+    unawaited(_quickUnlock(deviceLock: deviceUnlockReady));
+  }
+
+  Future<void> _quickUnlock({required bool deviceLock}) => _act(
+    () async {
+      try {
+        await _biometricUnlock(deviceLock: deviceLock);
+      } on PlatformException catch (error) {
+        // Closing the prompt is a choice, not a problem to report.
+        if (error.code != 'cancelled') rethrow;
+      } finally {
+        if (mounted && !vault.unlocked) {
+          setState(() => otherUnlockShown = true);
+        }
+      }
+    },
+    failureMessage: deviceLock
+        ? 'System lock did not finish. Use your password or secure key, then turn System lock on again in Settings.'
+        : 'Biometric unlock did not finish. Use your password or secure key, then turn it on again in Settings.',
+  );
+
   Future<void> _refreshDeviceSecurity() async {
     await _biometricState();
     if (mounted) setState(() {});
@@ -231,6 +283,9 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
   void _changed() {
     if (!mounted) return;
     if (wasUnlocked && !vault.unlocked) {
+      quickUnlockOffered = otherUnlockShown = false;
+      syncTimer?.cancel();
+      syncTimer = null;
       search.clear();
       Navigator.of(context).popUntil((r) => r.isFirst);
     }
@@ -240,6 +295,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
       lastAutoSnapshot = null;
       backupRetryBlocked = false;
       backupRetryTimer?.cancel();
+      _resetSync();
       lastActivity = null;
       _touch();
       passwordInput.clear();
@@ -357,13 +413,20 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
       }
       if (foregroundWait?.isCompleted == false) foregroundWait!.complete(true);
       foregroundWait = null;
-      unawaited(_refreshDeviceSecurity());
+      unawaited(_refreshDeviceSecurity().then((_) => _offerQuickUnlock()));
+      if (_cloudCode != null) unawaited(_sync());
       _syncIntegrations();
       if (copiedAt != null &&
           now.difference(copiedAt!) >= const Duration(seconds: 20)) {
         unawaited(_clearClipboard());
       }
     } else {
+      // Returning from a file picker or the prompt itself is not a new visit.
+      if (runningTasks == 0 &&
+          (state == AppLifecycleState.hidden ||
+              state == AppLifecycleState.paused)) {
+        quickUnlockOffered = false;
+      }
       ToastHost.of(context)?.clear();
       if (privacy == null) {
         privacy = OverlayEntry(
@@ -436,7 +499,131 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
   }
 
   Future<void> backupQueue = Future.value();
+  static const _syncEvery = Duration(seconds: 30);
+
+  void _resetSync() {
+    combinedCopy = uploadedNonce = syncedSnapshot = null;
+    syncPaused = false;
+  }
+
+  bool get _inCloud =>
+      syncedSnapshot != null && syncedSnapshot == vault.encryptedBackup;
+
+  /// Runs after every change, when the app opens or returns, and regularly
+  /// while the vault is open.
+  Future<void> _sync({bool overwrite = false}) {
+    if (syncRun != null) {
+      syncAgain = true;
+      return syncRun!;
+    }
+    syncAgain = false;
+    return syncRun = _syncOnce(overwrite).whenComplete(() {
+      syncRun = null;
+      // After a failure, the timer tries again.
+      if (mounted && syncAgain && backupError == null) _automaticBackup();
+    });
+  }
+
+  /// Takes in what the newest cloud copy has, then uploads what it lacks. A
+  /// copy that cannot be opened is never replaced unless [overwrite] is set.
+  Future<void> _syncOnce(bool overwrite) async {
+    final account = _cloudCode, id = vault.vaultId, epoch = secretEpoch;
+    final dialogs = Navigator.of(context);
+    if (account == null ||
+        id == null ||
+        !vault.unlocked ||
+        vault.busy ||
+        (syncPaused && !overwrite)) {
+      return;
+    }
+    bool ended() =>
+        !mounted ||
+        epoch != secretEpoch ||
+        !vault.unlocked ||
+        vault.vaultId != id ||
+        _cloudCode != account;
+    String? problem;
+    try {
+      final copies = await integrations.cloudCopies(account);
+      if (ended()) return;
+      if (copies == null) {
+        syncPaused = true;
+        problem = 'The backup code was changed. Turn this off, then on again with the new code.';
+        return;
+      }
+      final newest = copies.where((copy) => copy.vaultId == id).firstOrNull;
+      final bool upload;
+      if (newest == null || overwrite) {
+        upload = true;
+      } else if (newest.nonce == vault.nonce) {
+        upload = false;
+      } else if (newest.name == combinedCopy ||
+          newest.nonce != null && newest.nonce == uploadedNonce) {
+        upload = !_inCloud;
+      } else {
+        final snapshot = await integrations.readCloudCopy(account, newest.name);
+        if (ended()) return;
+        if (vault.busy || dialogs.canPop()) {
+          // Items must not change under an open editor or question.
+          backupRetryTimer?.cancel();
+          backupRetryTimer = Timer(const Duration(seconds: 2), () {
+            if (mounted) unawaited(_sync());
+          });
+          return;
+        }
+        try {
+          upload = await vault.combine(snapshot);
+        } on FormatException catch (error) {
+          // Trying again cannot help, for example when both exceed a limit.
+          syncPaused = true;
+          problem = 'Sync stopped. ${error.message}';
+          return;
+        }
+      }
+      if (ended()) return;
+      combinedCopy = newest?.name;
+      final current = vault.encryptedBackup!, nonce = vault.nonce;
+      if (upload) {
+        await integrations.writeBackup('cloud:$account', current, id);
+        if (ended()) return;
+        uploadedNonce = nonce;
+      }
+      syncedSnapshot = current;
+      syncPaused = false;
+      lastAutomaticBackup = now;
+    } on VaultOpenFailure {
+      syncPaused = true;
+      problem = 'The secure key was replaced on another device. Choose “See copies” and open the newest one with the new key.';
+    } catch (_) {
+      problem =
+          'The cloud could not be reached. Changes sync once you are online.';
+    } finally {
+      if (!ended()) setState(() => backupError = problem);
+    }
+  }
+
+  /// Syncs until this exact version is in the cloud, or says why it is not.
+  Future<void> _syncNow() async {
+    await _sync();
+    if (!_inCloud) await _sync();
+    if (!_inCloud) throw FormatException(backupError ?? _cloudFailure);
+  }
+
   void _automaticBackup() {
+    if (_cloudCode != null) {
+      if (!vault.unlocked) return;
+      syncTimer ??= Timer.periodic(_syncEvery, (_) {
+        // A visible window syncs too when another window has the focus.
+        if (lifecycle == AppLifecycleState.resumed ||
+            lifecycle == AppLifecycleState.inactive) {
+          unawaited(_sync());
+        }
+      });
+      if (!_inCloud) unawaited(_sync());
+      return;
+    }
+    syncTimer?.cancel();
+    syncTimer = null;
     if (!vault.unlocked ||
         !vault.preferences.backupEnabled ||
         lastAutoSnapshot == vault.encryptedBackup ||
@@ -478,9 +665,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
         });
         if (mounted) {
           setState(
-            () => backupError = _cloudCode == null
-                ? 'The last automatic backup failed. Choose the folder again or export a backup now.'
-                : 'The last change is not in the cloud yet. The app keeps trying while your vault is open.',
+            () => backupError = 'The last automatic backup failed. Choose the folder again or export a backup now.',
           );
         }
       }
@@ -492,6 +677,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     String? failureMessage,
   }) async {
     void failed(String text) => _message(text, kind: ToastKind.error);
+    runningTasks++;
     try {
       await task();
     } on SessionExpired {
@@ -518,6 +704,8 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
       failed(
         failureMessage ?? 'That didn’t work. Check permissions, free space and the chosen file.',
       );
+    } finally {
+      runningTasks--;
     }
   }
 
@@ -870,7 +1058,11 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
   }
 
   /// Returns whether the vault on this device was replaced.
-  Future<bool> _restore({String? snapshot, bool verifyOnly = false}) async {
+  Future<bool> _restore({
+    String? snapshot,
+    bool verifyOnly = false,
+    bool asNewest = false,
+  }) async {
     snapshot ??= await pickBackup();
     if (snapshot == null || !mounted) return false;
     final source = snapshot,
@@ -914,7 +1106,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
               epoch != secretEpoch)) {
         return false;
       }
-      await vault.restoreVerified(checked);
+      await vault.restoreVerified(checked, asNewest: asNewest);
       _message('Restored $items.', kind: ToastKind.success);
       unawaited(_protectStorage());
       await _clearDeviceBindings();
@@ -1034,6 +1226,9 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
       return;
     }
     _requireSession();
+    // Changes on other devices still come with the old key, so take them first.
+    if (_cloudCode != null) await _syncNow();
+    _requireSession();
     var committed = false;
     final next = MasterKey.generate(), epoch = secretEpoch;
     final needsPassword = vault.passwordEnabled;
@@ -1058,7 +1253,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
       await _clearDeviceBindings();
       await _biometricState();
       _message(
-        _cloudCode == null ? 'Secure key replaced. Export a fresh backup now.' : 'Secure key replaced. Now delete the older cloud copies under Backups.',
+        _cloudCode == null ? 'Secure key replaced. Export a fresh backup now.' : 'Secure key replaced. Delete the older cloud copies under Backups, and restore the newest one on your other devices.',
         kind: ToastKind.success,
       );
     } finally {
@@ -1201,6 +1396,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
       _dialog<CloudConnection>(
         CloudCodeDialog(
           restoring: restoring,
+          askAddress: integrations.cloudNeedsAddress,
           touch: _touch,
           connect: integrations.cloudCopies,
         ),
@@ -1211,6 +1407,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     _requireSession();
     backupError = null;
     lastAutoSnapshot = null;
+    _resetSync();
     await vault.updatePreferences(
       vault.preferences.copyWith(
         backupEnabled: true,
@@ -1223,8 +1420,85 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     _requireSession();
     final epoch = secretEpoch, found = await _connectCloud(restoring: false);
     if (found == null || epoch != secretEpoch) return;
+    if (found.copies.isNotEmpty &&
+        found.copies.every((copy) => copy.vaultId != vault.vaultId)) {
+      final restore = await _dialog<bool>(
+        AlertDialog(
+          title: const Text('Your cloud has a different vault'),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: const SingleChildScrollView(
+              child: Text(
+                'Devices sync when they hold the same vault. Restore the cloud vault to use it here too. It replaces the vault on this device, so export this one first if you need it.',
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Keep both'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Restore cloud vault'),
+            ),
+          ],
+        ),
+      );
+      if (restore == null || epoch != secretEpoch) return;
+      if (restore) return _restoreCloudCopy(found);
+    }
+    final prefs = vault.preferences;
+    final folder =
+        prefs.backupEnabled &&
+        prefs.backupDirectory != 'browser-storage' &&
+        _cloudCode == null;
     await _useCloud(found.code);
-    _message('Cloud backup is on.', kind: ToastKind.success);
+    _message(
+      folder
+          ? 'Sync and cloud backup are on. Copies already in your folder stay there until you delete them.'
+          : 'Sync and cloud backup are on.',
+      kind: ToastKind.success,
+    );
+  }
+
+  static const _cloudFailure =
+      'The cloud could not be reached. Check your connection.';
+
+  String _cloudDescription(String? account) {
+    if (account == null) {
+      return integrations.cloudNeedsAddress
+          ? 'Keeps this vault the same on all your devices, and stores encrypted copies in your own cloud. You need a Spar Vault site that you host; the project page explains how to set one up.'
+          : 'Keeps this vault the same on all your devices, and stores encrypted copies in your own cloud.';
+    }
+    final (_, site) = splitCloudAccount(account);
+    final last = lastAutomaticBackup;
+    return 'Syncs with your other devices${site == null ? '' : ' through $site'} while the vault is open, and stores encrypted copies there. ${last == null ? 'Not synced yet.' : 'Last synced at ${formatTime(last)}.'}';
+  }
+
+  Future<void> _replaceCloudVersion() async {
+    if (!await _confirm(
+      'Use this device’s version?',
+      'The vault on this device becomes the newest cloud copy. Do this only on the device that has your newest secure key.',
+      action: 'Use this version',
+    )) {
+      return;
+    }
+    _requireSession();
+    await _sync(overwrite: true);
+    if (!_inCloud) throw FormatException(backupError ?? _cloudFailure);
+    _message('Your cloud has this version now.', kind: ToastKind.success);
+  }
+
+  Future<void> _turnOffAutomaticBackup() async {
+    _requireSession();
+    await vault.updatePreferences(
+      vault.preferences.copyWith(backupEnabled: false, backupDirectory: ''),
+    );
   }
 
   Future<void> _restoreFromCloud() async {
@@ -1244,9 +1518,25 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
         copy.name: '${formatDateTime(copy.time)} · ${formatBytes(copy.size)}',
     });
     if (name == null || epoch != secretEpoch) return;
+    final chosen = cloud.copies.firstWhere((copy) => copy.name == name);
+    final newest = cloud.copies.firstWhere(
+      (copy) => copy.vaultId == chosen.vaultId,
+    );
+    final older = newest.name != name;
+    if (older &&
+        !await _confirm(
+          'Go back to an older copy?',
+          'Items return to how they were on ${formatDateTime(chosen.time)}, on every device that syncs. Items added since then are kept.',
+          action: 'Use older copy',
+        )) {
+      return;
+    }
+    if (epoch != secretEpoch) return;
     final snapshot = await integrations.readCloudCopy(cloud.code, name);
     if (epoch != secretEpoch) return;
-    if (await _restore(snapshot: snapshot)) await _useCloud(cloud.code);
+    if (await _restore(snapshot: snapshot, asNewest: older)) {
+      await _useCloud(cloud.code);
+    }
   }
 
   Future<void> _seeCloudCopies(String code) async {
@@ -1274,7 +1564,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     _requireSession();
     final id = vault.vaultId!, epoch = secretEpoch;
     // The newest copy is kept, so make sure it is the current version.
-    await integrations.writeBackup('cloud:$code', vault.encryptedBackup!, id);
+    await _syncNow();
     if (epoch != secretEpoch) return;
     await integrations.trimCloudCopies(code, id);
     _message('Older cloud copies deleted.', kind: ToastKind.success);
@@ -1419,6 +1709,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     idleTimer?.cancel();
     clipboardTimer?.cancel();
     backupRetryTimer?.cancel();
+    syncTimer?.cancel();
     privacy?.remove();
     privacy?.dispose();
     generated?.destroy();
@@ -1467,8 +1758,8 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     if (backupError != null) return backupError!;
     if (_cloudCode != null) {
       return lastAutomaticBackup == null
-          ? 'Saving your vault to the cloud…'
-          : 'Your vault is backed up to the cloud.';
+          ? 'Syncing your vault…'
+          : 'Your vault is synced and backed up to your cloud.';
     }
     if (lastAutomaticBackup != null) {
       return 'An automatic copy was saved this session.';
@@ -1680,7 +1971,9 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     const SizedBox(height: 10),
     if (cloudAvailable) ...[
       OutlinedButton(
-        onPressed: vault.busy ? null : () => _act(_restoreFromCloud),
+        onPressed: vault.busy
+            ? null
+            : () => _act(_restoreFromCloud, failureMessage: _cloudFailure),
         child: const Text('Restore from the cloud'),
       ),
       const SizedBox(height: 10),
@@ -1697,10 +1990,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
       FilledButton.icon(
         onPressed: vault.busy || authenticationPending
             ? null
-            : () => _act(
-                () => _biometricUnlock(deviceLock: true),
-                failureMessage: 'System lock did not finish. Use your password or secure key, then turn System lock on again in Settings.',
-              ),
+            : () => _quickUnlock(deviceLock: true),
         icon: const Icon(Icons.lock_open_rounded, size: 18),
         label: const Text('Unlock with System lock'),
       ),
@@ -1709,15 +1999,29 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
       FilledButton.icon(
         onPressed: vault.busy || authenticationPending
             ? null
-            : () => _act(
-                _biometricUnlock,
-                failureMessage: 'Biometric unlock did not finish. Use your password or secure key, then turn it on again in Settings.',
-              ),
+            : () => _quickUnlock(deviceLock: false),
         icon: const Icon(Icons.fingerprint_rounded, size: 18),
         label: const Text('Unlock with biometrics'),
       ),
     ],
-    if (biometricReady || deviceUnlockReady)
+    if (_quickUnlockReady && !otherUnlockShown) ...[
+      const SizedBox(height: 10),
+      TextButton(
+        onPressed: vault.busy || authenticationPending
+            ? null
+            : () => setState(() => otherUnlockShown = true),
+        child: Text(
+          vault.passwordEnabled
+              ? 'Use password or secure key'
+              : 'Use secure key',
+        ),
+      ),
+    ] else
+      ..._otherUnlock(),
+  ];
+
+  List<Widget> _otherUnlock() => [
+    if (_quickUnlockReady)
       const Padding(
         padding: EdgeInsets.symmetric(vertical: 20),
         child: Row(
@@ -1768,7 +2072,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
       onSubmitted: (_) => _act(_unlock),
     ),
     const SizedBox(height: 14),
-    if (biometricReady || deviceUnlockReady)
+    if (_quickUnlockReady)
       OutlinedButton(
         onPressed: vault.busy ? null : () => _act(_unlock),
         child: Text(vault.busy ? 'Opening…' : 'Unlock vault'),
@@ -1793,7 +2097,9 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
         ),
         if (cloudAvailable)
           TextButton(
-            onPressed: vault.busy ? null : () => _act(_restoreFromCloud),
+            onPressed: vault.busy
+                ? null
+                : () => _act(_restoreFromCloud, failureMessage: _cloudFailure),
             child: const Text('Restore from the cloud'),
           ),
       ],
@@ -2511,6 +2817,8 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
 
   Widget _backupPage() {
     final prefs = vault.preferences, cloudCode = _cloudCode;
+    final folderOn = prefs.backupEnabled && cloudCode == null;
+    final inBrowser = folderOn && prefs.backupDirectory == 'browser-storage';
     return _page(
       'Backups',
       [
@@ -2569,26 +2877,26 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
             ),
           ],
         ),
-        if (cloudAvailable || cloudCode != null)
-          SectionCard(
-            title: 'Cloud backup',
-            icon: Icons.cloud_outlined,
-            description: 'Saves an encrypted copy to your own Cloudflare storage after every change. Older copies are cleared automatically, and none stay on this device.',
-            children: [
-              if (cloudCode != null) ...[
-                InfoBox(
-                  icon: backupError == null
-                      ? Icons.check_circle_outline_rounded
-                      : Icons.cloud_off_outlined,
-                  color: backupError == null ? successColor : warningColor,
-                  text: backupError ?? 'Cloud backup is on.',
-                ),
-                const SizedBox(height: 16),
-              ],
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: cloudCode == null
+        SectionCard(
+          title: 'Sync and automatic backup',
+          icon: Icons.autorenew_rounded,
+          description: 'Everything is encrypted before it leaves the app. Choose where it goes.',
+          children: [
+            if (prefs.backupEnabled && backupError != null)
+              InfoBox(
+                icon: cloudCode == null
+                    ? Icons.error_outline_rounded
+                    : Icons.cloud_off_outlined,
+                color: cloudCode == null ? dangerColor : warningColor,
+                text: backupError!,
+              ),
+            if (cloudAvailable || cloudCode != null) ...[
+              SettingRow(
+                icon: Icons.cloud_outlined,
+                title: 'Your own cloud (Cloudflare R2)',
+                description: _cloudDescription(cloudCode),
+                active: cloudCode != null,
+                actions: cloudCode == null
                     ? [
                         FilledButton(
                           onPressed: () => _act(_turnOnCloud),
@@ -2596,81 +2904,72 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
                         ),
                       ]
                     : [
+                        if (syncPaused)
+                          OutlinedButton(
+                            onPressed: () => _act(_replaceCloudVersion),
+                            child: const Text('Use this device’s version'),
+                          )
+                        else
+                          OutlinedButton(
+                            onPressed: () => _act(() async {
+                              await _syncNow();
+                              _message(
+                                'Everything is synced.',
+                                kind: ToastKind.success,
+                              );
+                            }),
+                            child: const Text('Sync now'),
+                          ),
                         OutlinedButton(
-                          onPressed: () =>
-                              _act(() => _seeCloudCopies(cloudCode)),
+                          onPressed: () => _act(
+                            () => _seeCloudCopies(cloudCode),
+                            failureMessage: _cloudFailure,
+                          ),
                           child: const Text('See copies'),
                         ),
                         OutlinedButton(
-                          onPressed: () => _act(() => _trimCloud(cloudCode)),
+                          onPressed: () => _act(
+                            () => _trimCloud(cloudCode),
+                            failureMessage: _cloudFailure,
+                          ),
                           child: const Text('Delete older copies'),
                         ),
                         TextButton(
-                          onPressed: () => _act(
-                            () => vault.updatePreferences(
-                              vault.preferences.copyWith(
-                                backupEnabled: false,
-                                backupDirectory: '',
-                              ),
-                            ),
-                          ),
+                          onPressed: () => _act(_turnOffAutomaticBackup),
                           child: const Text('Turn off'),
                         ),
                       ],
               ),
+              const Divider(),
             ],
-          ),
-        if (cloudCode == null)
-          SectionCard(
-            title: 'Automatic copies',
-            icon: Icons.autorenew_rounded,
-            description: 'Saves an encrypted copy whenever the vault changes and clears older ones.',
-            children: [
-              if (prefs.backupEnabled) ...[
-                InfoBox(
-                  icon: backupError == null
-                      ? Icons.check_circle_outline_rounded
-                      : Icons.error_outline_rounded,
-                  color: backupError == null ? successColor : dangerColor,
-                  text: backupError ?? 'Automatic copies are on.',
+            SettingRow(
+              icon: Icons.folder_outlined,
+              title: kIsWeb
+                  ? 'A folder or this browser'
+                  : 'A folder on this device',
+              description: inBrowser
+                  ? 'The three newest copies are in this browser. Clearing site data removes them too, so export a backup as well.'
+                  : 'Backup only, no sync. Keeps the seven newest automatic copies, which end in .json. Your secure key, exported .svlt backups and other files are never deleted.',
+              active: folderOn,
+              actions: [
+                OutlinedButton(
+                  onPressed: () => _act(_chooseAutomaticBackup),
+                  child: Text(folderOn ? 'Change folder' : 'Choose a folder'),
                 ),
-                if (prefs.backupDirectory == 'browser-storage') ...[
-                  const SizedBox(height: 10),
-                  const InfoBox(
-                    text: 'These copies are in this browser. Clearing site data removes them too, so export a backup as well.',
+                if (inBrowser)
+                  OutlinedButton(
+                    onPressed: () => _act(_localBackupCopies),
+                    child: const Text('See copies'),
                   ),
-                ],
-                const SizedBox(height: 16),
+                if (folderOn)
+                  TextButton(
+                    onPressed: () => _act(_turnOffAutomaticBackup),
+                    child: const Text('Turn off'),
+                  ),
               ],
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: () => _act(_chooseAutomaticBackup),
-                    icon: const Icon(Icons.folder_outlined, size: 18),
-                    label: Text(
-                      prefs.backupEnabled ? 'Change folder' : 'Choose a folder',
-                    ),
-                  ),
-                  if (prefs.backupDirectory == 'browser-storage')
-                    OutlinedButton(
-                      onPressed: () => _act(_localBackupCopies),
-                      child: const Text('See copies'),
-                    ),
-                  if (prefs.backupEnabled)
-                    TextButton(
-                      onPressed: () => _act(
-                        () => vault.updatePreferences(
-                          vault.preferences.copyWith(backupEnabled: false),
-                        ),
-                      ),
-                      child: const Text('Turn off'),
-                    ),
-                ],
-              ),
-            ],
-          ),
+            ),
+          ],
+        ),
         if (storageProtected != null)
           SectionCard(
             title: 'Browser storage',
@@ -2730,7 +3029,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
       ],
       subtitle: cloudCode == null
           ? 'Your vault exists only here until you back it up'
-          : 'Encrypted copies are kept in your cloud storage',
+          : 'Synced with your other devices through your own cloud',
     );
   }
 

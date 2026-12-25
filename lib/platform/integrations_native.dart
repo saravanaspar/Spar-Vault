@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:vault_core/vault_core.dart';
 
 import '../features/files.dart';
+import 'cloud_client.dart';
 import 'cloud_copy.dart';
 import 'device_security.dart';
 import 'system_lock_native.dart';
@@ -88,12 +89,21 @@ class PlatformIntegrations {
       throw const FormatException('Select the backup using the file picker.');
   static const channel = MethodChannel('spar/integrations');
 
-  /// Cloud copies belong to a self-hosted web vault.
-  Future<bool> cloudAvailable() async => false;
-  Future<List<CloudCopy>?> cloudCopies(String code) async => null;
-  Future<String> readCloudCopy(String code, String name) async =>
-      throw const FormatException('Cloud copies need the web vault.');
-  Future<void> trimCloudCopies(String code, String id) async {}
+  final _cloud = CloudClient();
+
+  /// Works with any site that the user hosts and enters here.
+  Future<bool> cloudAvailable() async => true;
+  bool get cloudNeedsAddress => true;
+
+  /// Newest first. Null means the backup code was refused.
+  Future<List<CloudCopy>?> cloudCopies(String account) =>
+      _cloud.copies(account);
+  Future<String> readCloudCopy(String account, String name) =>
+      _cloud.read(account, name);
+
+  /// Removes every copy of this vault except the newest.
+  Future<void> trimCloudCopies(String account, String id) =>
+      _cloud.trim(account, id);
 
   /// Only browsers evict stored data; native files need no such request.
   Future<bool?> storageProtected() async => null;
@@ -252,6 +262,9 @@ class PlatformIntegrations {
   Future<void> writeBackup(String directory, String snapshot, String id) async {
     VaultBundle.parse(snapshot);
     checkId(id);
+    if (directory.startsWith('cloud:')) {
+      return _cloud.save(directory.substring(6), snapshot, id);
+    }
     if (isAndroid) {
       await channel.invokeMethod<void>('writeBackup', {
         'directory': directory,
@@ -264,7 +277,11 @@ class PlatformIntegrations {
     if (!await dir.exists()) {
       throw const FileSystemException('Backup folder unavailable.');
     }
-    final pattern = RegExp('^spar-auto-$id-([0-9]+)-[a-f0-9]{8}\\.svlt\$');
+    // Only .json files that this app named are automatic copies. The secure key,
+    // exported .svlt files and everything else in the folder are never deleted.
+    final pattern = RegExp(
+      '^spar-auto-$id-([0-9]+)-[a-f0-9]{8}\\.svlt\\.json\$',
+    );
     final existing = <({File file, int timestamp})>[];
     await for (final entity in dir.list(followLinks: false)) {
       if (entity is! File) continue;
@@ -300,7 +317,8 @@ class PlatformIntegrations {
         ? nowMicros
         : _lastBackupMicros + 1;
     _lastBackupMicros = timestamp;
-    final name = 'spar-auto-$id-$timestamp-${randomId().substring(0, 8)}.svlt';
+    final name =
+        'spar-auto-$id-$timestamp-${randomId().substring(0, 8)}.svlt.json';
     final file = File('${dir.path}${Platform.pathSeparator}$name');
     await file.create(exclusive: true);
     if (Platform.isLinux || Platform.isMacOS) {
