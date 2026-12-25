@@ -54,8 +54,6 @@ jobs:
             os: ubuntu-24.04
           - target: windows
             os: windows-2025
-          - target: macos
-            os: macos-15
           - target: web
             os: ubuntu-24.04
     runs-on: ${{ matrix.os }}
@@ -107,7 +105,7 @@ jobs:
           python3 scripts/release_tools.py package --target web
           python3 scripts/release_tools.py package --target extension
       - name: Build desktop
-        if: contains(fromJSON('["linux", "windows", "macos"]'), matrix.target)
+        if: contains(fromJSON('["linux", "windows"]'), matrix.target)
         env:
           TARGET: ${{ matrix.target }}
         run: |

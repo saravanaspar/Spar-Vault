@@ -204,7 +204,7 @@ def publish(root=ROOT):
     if not re.fullmatch(r"[0-9a-f]{40}", sha): raise ValueError("Invalid tested commit.")
     output = root / "dist"
     files = sorted(p for p in output.iterdir() if p.is_file() and p.suffix in (".zip", ".gz", ".apk"))
-    for platform in ("Android", "Linux", "Windows", "macOS", "Web", "Browser_Extension"):
+    for platform in ("Android", "Linux", "Windows", "Web", "Browser_Extension"):
         if sum(f"_{platform}" in p.name for p in files) != 1: raise ValueError(f"Expected one {platform} release artifact.")
     apk = next(p for p in files if "_Android" in p.name)
     if apk.suffix != ".apk" or not zipfile.is_zipfile(apk):
@@ -247,7 +247,7 @@ def publish(root=ROOT):
     notes.write_text(
         "Builds of the tested main commit. On Android, open the APK to install it.\n\n" + android_note +
         "Keep the same release key for upgrades. Back up your vault before switching signing keys.\n\n"
-        "Windows is unsigned; macOS is ad-hoc signed and not notarized. macOS System lock requires a valid application identifier and Keychain signing entitlements. "
+        "Windows is unsigned. There is no macOS build; the README explains how to build one from the source. "
         "Linux requires GTK3, libfido2 and OpenSSL; System lock needs a PIN-configured FIDO2 hmac-secret key.\n\n"
         "Web is the static site for your own HTTPS host. Browser_Extension holds the Chrome and Edge autofill extension with its setup guide.\n")
     if not existing:

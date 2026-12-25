@@ -102,6 +102,6 @@ Secrets are not used for pull-request builds. With no signing secrets, CI produc
 
 ### Desktop distribution
 
-Build each desktop target on its matching operating system and ship its full bundle. Windows packages are unsigned by default. macOS CI packages are ad-hoc signed and not notarized. Production macOS distribution requires the appropriate signing identity and notarization. System lock also requires a valid `com.apple.application-identifier` and Keychain entitlements. Keep signing credentials out of source control.
+Build each desktop target on its matching operating system and ship its full bundle. Windows packages are unsigned by default. CI does not build macOS, so check it by hand after changing `macos/`. Production macOS distribution requires the appropriate signing identity and notarization. System lock also requires a valid `com.apple.application-identifier` and Keychain entitlements. Keep signing credentials out of source control.
 
 Contributions are distributed under [MIT](LICENSE). Retain upstream notices.

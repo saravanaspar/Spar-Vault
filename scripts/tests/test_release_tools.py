@@ -23,7 +23,7 @@ def publish_fixture(root, debug=False):
     (root / "pubspec.yaml").write_text("version: 0.2.5+8\n")
     output = root / "dist"
     output.mkdir()
-    for platform in ["Linux_x64.tar.gz", "Windows_x64.zip", "macOS.zip", "Web.zip", "Browser_Extension.zip"]:
+    for platform in ["Linux_x64.tar.gz", "Windows_x64.zip", "Web.zip", "Browser_Extension.zip"]:
         (output / f"Spar_Vault_0.2.5_{platform}").write_bytes(b"bundle")
     name = "Spar_Vault_0.2.5_Android" + ("_Test" if debug else "")
     with zipfile.ZipFile(output / (name + ".apk"), "w") as archive:
@@ -135,7 +135,7 @@ class ReleaseTests(unittest.TestCase):
                     "-in", str(root / "text"), "-sigfile", str(root / "proof"))
             update = json.loads(signed["update"])
             self.assertEqual((update["version"], update["build"]), ("0.2.5", 8))
-            self.assertEqual(sorted(update["files"]), ["android", "linux", "macos", "windows"])
+            self.assertEqual(sorted(update["files"]), ["android", "linux", "windows"])
             self.assertEqual(update["files"]["linux"]["sha256"], hashlib.sha256(b"bundle").hexdigest())
             self.assertNotIn("PRIVATE", json.dumps(signed))
             other = openssl("genpkey", "-algorithm", "ed25519").decode()
