@@ -118,18 +118,20 @@ class _AuthenticatorImportDialogState extends State<AuthenticatorImportDialog> {
           Padding(
             padding: const EdgeInsets.all(16),
             child: dialogTitle(
-              'Import authenticator accounts',
-              Icons.qr_code_scanner,
+              'Import authenticator codes',
+              Icons.qr_code_scanner_rounded,
             ),
           ),
           Expanded(
             child: ListView(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               children: [
-                const InfoBox(
-                  text: 'In Google Authenticator, open Transfer accounts → Export accounts. Select all or the accounts you want. Scan every QR page, then review the accounts below. You can also choose a saved QR image.',
+                InfoBox(
+                  text: widget.integrations.isAndroid
+                      ? 'In Google Authenticator, open Transfer accounts, then Export accounts. Scan every QR page and review the list below.'
+                      : 'Scanning needs the Android app. Here, paste the link stored in an authenticator QR code. It starts with otpauth.',
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 16),
                 if (widget.integrations.isAndroid)
                   Wrap(
                     spacing: 8,
@@ -137,12 +139,15 @@ class _AuthenticatorImportDialogState extends State<AuthenticatorImportDialog> {
                     children: [
                       OutlinedButton.icon(
                         onPressed: scanning ? null : () => scan(false),
-                        icon: const Icon(Icons.qr_code_scanner),
+                        icon: const Icon(
+                          Icons.qr_code_scanner_rounded,
+                          size: 18,
+                        ),
                         label: const Text('Scan QR'),
                       ),
                       OutlinedButton.icon(
                         onPressed: scanning ? null : () => scan(true),
-                        icon: const Icon(Icons.image_outlined),
+                        icon: const Icon(Icons.image_outlined, size: 18),
                         label: const Text('Choose QR image'),
                       ),
                     ],
@@ -151,27 +156,27 @@ class _AuthenticatorImportDialogState extends State<AuthenticatorImportDialog> {
                 const SizedBox(height: 12),
                 VField(
                   controller: input,
-                  label: 'Or paste an authenticator QR URI',
+                  label: widget.integrations.isAndroid
+                      ? 'Or paste an otpauth link'
+                      : 'Paste an otpauth link',
+                  revealable: true,
+                  errorText: error,
+                  onSubmitted: (_) => paste(),
                   touch: widget.touch,
                   secret: true,
                 ),
                 TextButton(
                   onPressed: scanning ? null : paste,
-                  child: const Text('Read pasted QR'),
+                  child: const Text('Read link'),
                 ),
-                if (error != null)
-                  Text(
-                    error!,
-                    style: const TextStyle(color: Color(0xFFFFB4AB)),
-                  ),
                 if (batchId != null)
                   Text(
-                    '${pages.length} of $batchSize Google export QR pages scanned.',
+                    '${pages.length} of $batchSize QR pages scanned.',
                     style: const TextStyle(color: accent),
                   ),
                 if (pages.length < batchSize)
                   const Text(
-                    'Scan the remaining pages to include the entire export. Only listed accounts will be imported.',
+                    'Scan the remaining pages to include every account.',
                   ),
                 if (accounts.isNotEmpty) ...[
                   Wrap(

@@ -4,16 +4,23 @@
 
 [Download the latest release](https://github.com/saravanaspar/Spar-Vault/releases/latest) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
+<p>
+  <img src="docs/previews/desktop.png" alt="Vault list on a desktop screen" width="640">
+  <img src="docs/previews/mobile.png" alt="Vault list on a phone" width="208">
+</p>
+
 ## Download and install
 
-Get application bundles and `SHA256SUMS.txt` from the [GitHub releases page](https://github.com/saravanaspar/Spar-Vault/releases). Choose the asset for your operating system; GitHub's **Source code** archives contain the project source, not an installable application.
+Get the files and `SHA256SUMS.txt` from the [GitHub releases page](https://github.com/saravanaspar/Spar-Vault/releases). Choose the asset for your operating system; GitHub's **Source code** archives contain the project source, not an installable application.
 
 | Platform | Release asset | Installation |
 | --- | --- | --- |
-| Android | `Spar_Vault_<version>_Android.zip` | Extract the APK and install it on your device. An `Android_Test.zip` asset is a debug-signed test build. |
+| Android | `Spar_Vault_<version>_Android.apk` | Open the APK on your device to install it. An `Android_Test.apk` asset is a debug-signed test build. |
 | Windows x64 | `Spar_Vault_<version>_Windows_x64.zip` | Extract the entire bundle and launch `Spar_Vault/sable_vault.exe`. Keep its libraries and data folder beside it. |
 | Linux x64 | `Spar_Vault_<version>_Linux_x64.tar.gz` | Extract the bundle and launch `Spar_Vault/sable_vault`. GTK3, libfido2, and OpenSSL runtime libraries are required. |
 | macOS | `Spar_Vault_<version>_macOS.zip` | Extract the bundle and open the included `.app`. Default CI builds are ad-hoc signed and not notarized. |
+| Web | `Spar_Vault_<version>_Web.zip` | A static site for your own HTTPS host. See [hosting](CONTRIBUTING.md#hosting-the-web-vault). |
+| Chrome and Edge extension | `Spar_Vault_<version>_Browser_Extension.zip` | Extract it and follow `browser/README.md`. |
 
 Keep the same application ID and Android signing key when upgrading. Windows packages are unsigned. macOS System lock needs a properly signed application with the required Keychain identity. See [release configuration](CONTRIBUTING.md#releases) for distribution details.
 
@@ -46,7 +53,7 @@ System lock is a local unlock method. Its credentials and bindings do not migrat
 
 1. Create a vault and keep a private external copy of its secure key.
 2. Add credentials with **Add login**, or create a standalone note with **Add secure note**. A login can also contain related notes, TOTP codes, attachments, and app bindings.
-3. Enable an optional vault password and available device authentication in **Settings → Unlock methods**.
+3. Enable an optional vault password and available device authentication in **Settings → Ways to unlock**.
 4. Export an encrypted `.svlt` backup and keep it separately from your device and secure key.
 
 To transfer items, open **Receive** on the destination and **Send** on the source, then compare and approve the displayed pairing number on both devices. Nearby transfer requires the same Wi-Fi network or hotspot and imports selected items under the destination vault's own key.
@@ -57,11 +64,17 @@ An encrypted backup needs its matching password or secure key. A key file alone 
 
 ### Does Spar Vault work offline?
 
-Yes. Vault storage, password generation, password-health checks, and TOTP generation run locally. The web application can load offline after its public assets have been cached successfully. Nearby transfer needs a shared local network; it does not need a cloud account. Browser storage or cache clearing can remove local web data, so keep an external encrypted backup.
+Yes. Vault storage, password generation, password-health checks, and TOTP generation run locally. The web application can load offline after its first successful visit. Nearby transfer needs a shared local network; it does not need a cloud account. Browser storage or cache clearing can remove local web data, so keep an external encrypted backup.
 
 ### Does it include cloud sync or a self-hosted server?
 
-No. Spar Vault is a local password manager with encrypted backups and confirmed nearby transfers. It does not provide hosted accounts, a server backend, automatic cross-device synchronization, or a provider-operated recovery service. Hosting the static web application serves its public code; each browser still stores its own local vault.
+There is no sync, no hosted account and no recovery service. Each device keeps its own vault.
+
+You can host the web app yourself and let it keep encrypted backups in your own Cloudflare storage. See [hosting your own web vault](hosting/README.md). These are backups, not sync: changes on one device do not appear on another until you restore a copy there.
+
+### How do I update?
+
+Choose **Settings > About > Check for updates**. The app contacts GitHub only when you do this, and sends nothing about you or your vault. It refuses an update that is not signed with the project's key. Android then asks you to confirm the installation. On desktop, the checked file is saved to Downloads for you to unpack over the old app.
 
 ### How are passwords and other vault contents encrypted?
 
@@ -114,7 +127,7 @@ Build desktop applications on their corresponding operating systems.
 | Linux | `flutter build linux --release` | Clang, CMake, Ninja, pkg-config, GTK3, libfido2, and OpenSSL development packages |
 | macOS | `flutter build macos --release` | Xcode and signing configuration for distribution and System lock |
 
-The Android APK is written to `build/app/outputs/flutter-apk/app-release.apk`. Desktop distribution must include the complete generated application bundle, including its libraries and data. The retained `scripts/release_tools.py` packages these bundles with their license notices.
+The Android APK is written to `build/app/outputs/flutter-apk/app-release.apk`. Desktop distribution must include the complete generated application bundle, including its libraries and data. `scripts/release_tools.py` packages every target with its license notices.
 
 For a local web build:
 
@@ -124,11 +137,11 @@ python3 scripts/prepare_web.py build/web
 python3 scripts/serve_web.py build/web --port 8080
 ```
 
-Open `http://127.0.0.1:8080`. Keep the same hostname and port because browser storage is scoped to the origin. Public hosting requires HTTPS and the supplied security headers. Keep vault backups and secure-key files outside public application assets.
+Open `http://127.0.0.1:8080`. Keep the same hostname and port because browser storage is scoped to the origin. `prepare_web.py` checks the offline file list, bundles the fallback fonts and writes the security headers; see [hosting](CONTRIBUTING.md#hosting-the-web-vault) before you publish a build. Keep vault backups and secure-key files outside public application assets.
 
 ## Releases
 
-The [build workflow](.github/workflows/build-release.yml) analyzes and tests the project, then builds Android, Windows, Linux, and macOS. After all checks pass on `main`, a new application version is tagged and its bundles are published with SHA-256 checksums. Documentation and repository CI-tooling updates run the same checks and leave an already published version unchanged. Published version tags are not overwritten.
+The [build workflow](.github/workflows/build-release.yml) analyzes and tests the project, then builds Android, Windows, Linux, macOS, and the web app, which it also checks in Chrome. After all checks pass on `main`, a new application version is tagged and its bundles are published with SHA-256 checksums. Documentation and repository CI-tooling updates run the same checks and leave an already published version unchanged. Published version tags are not overwritten.
 
 Android CI artifacts are labelled **Android_Test** when release signing secrets are absent. Windows bundles are unsigned; default macOS CI bundles are ad-hoc signed and not notarized, so their System lock requires production signing. See [release configuration](CONTRIBUTING.md#releases) for signing requirements.
 

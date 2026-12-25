@@ -10,6 +10,16 @@ Future<Uint8List?> pickBytes({
   required int limit,
   String? extension,
   String title = 'Choose file',
+}) async => (await pickNamedBytes(
+  limit: limit,
+  extension: extension,
+  title: title,
+))?.bytes;
+
+Future<({String name, Uint8List bytes})?> pickNamedBytes({
+  required int limit,
+  String? extension,
+  String title = 'Choose file',
 }) async {
   final linuxOpts = await pickerLinuxOptions(title: title);
   ensureDialogForeground(title);
@@ -34,14 +44,39 @@ Future<Uint8List?> pickBytes({
     }
     builder.add(chunk);
   }
-  return builder.takeBytes();
+  return (name: safeFileName(file.name), bytes: builder.takeBytes());
+}
+
+/// A picked name reduced to what a vault attachment accepts.
+String safeFileName(String value) {
+  final name = value
+      .split(RegExp(r'[/\\]'))
+      .last
+      .replaceAll(RegExp(r'[\x00-\x1f]'), '')
+      .trim();
+  if (name == '.' || name == '..') return '';
+  if (name.length <= 200) return name;
+  final dot = name.lastIndexOf('.');
+  final ending = dot > 0 && name.length - dot <= 20 ? name.substring(dot) : '';
+  return '${name.substring(0, 200 - ending.length)}$ending';
+}
+
+/// Adds https:// to a bare domain, so autofill can match it. IP addresses stay
+/// as typed, because routers and similar devices often have no HTTPS.
+String normalizeWebsite(String value) {
+  final text = value.trim();
+  return RegExp(
+        r'^[^\s:/?#@]+\.[^\s:/?#@.\d][^\s:/?#@.]*(?::\d+)?(?:[/?#]\S*)?$',
+      ).hasMatch(text)
+      ? 'https://$text'
+      : text;
 }
 
 Future<MasterKey?> pickMasterKey() async {
   final bytes = await pickBytes(
     limit: 512,
     extension: 'txt',
-    title: 'Choose master-key text file',
+    title: 'Choose your secure-key file (.txt)',
   );
   if (bytes == null) return null;
   try {
@@ -52,9 +87,10 @@ Future<MasterKey?> pickMasterKey() async {
 }
 
 Future<String?> pickBackup() async {
+  // No file filter: Android saved some older copies as .svlt.json, which phones
+  // would grey out. What the file contains is checked below.
   final bytes = await pickBytes(
     limit: maxEnvelopeBytes,
-    extension: 'svlt',
     title: 'Choose encrypted vault backup (.svlt)',
   );
   if (bytes == null) return null;
@@ -69,7 +105,7 @@ Future<String?> pickBackup() async {
     if (accidentalKey != null) {
       accidentalKey.destroy();
       throw const FormatException(
-        'This is a master-key text file. Restore needs the encrypted .svlt backup and its matching key. Export an encrypted backup on your other device first.',
+        'That is a secure-key file, not a backup. Choose the encrypted .svlt file. If you don’t have one, export it on your other device first.',
       );
     }
     VaultBundle.parse(text);
@@ -95,6 +131,9 @@ String? webOrigin(String value) {
   ).origin;
 }
 
+/// Matches the shortest password the generator offers.
+const shortPasswordLength = 12;
+
 class HealthReport {
   HealthReport(List<VaultEntry> entries) {
     final groups = <String, List<VaultEntry>>{};
@@ -102,8 +141,8 @@ class HealthReport {
       (e) => e.kind == EntryKind.login && e.password.isNotEmpty,
     )) {
       groups.putIfAbsent(e.password, () => []).add(e);
-      if (e.password.length < 16) short.add(e);
-      if (e.password.length >= 16 &&
+      if (e.password.length < shortPasswordLength) short.add(e);
+      if (e.password.length >= shortPasswordLength &&
           !e.password.contains(RegExp(r'[^A-Za-z]'))) {
         wordOnly.add(e);
       }

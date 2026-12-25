@@ -105,21 +105,25 @@ void main() {
       await tester.enterText(editorField('Title'), 'New login');
       expect(
         tester
-            .widget<OutlinedButton>(
-              find.widgetWithText(OutlinedButton, 'Copy password'),
+            .widget<IconButton>(
+              find.widgetWithIcon(IconButton, Icons.copy_rounded),
             )
             .onPressed,
         isNull,
       );
-      await tester.ensureVisible(find.text('Generate 12-char password'));
-      await tester.tap(find.text('Generate 12-char password'));
+      await tester.ensureVisible(find.text('12 characters'));
+      await tester.tap(find.text('12 characters'));
       await tester.pumpAndSettle();
       expect(
-        tester.widget<TextField>(editorField('Password')).controller!.text.length,
+        tester
+            .widget<TextField>(editorField('Password'))
+            .controller!
+            .text
+            .length,
         12,
       );
-      await tester.ensureVisible(find.text('Generate 20-char password'));
-      await tester.tap(find.text('Generate 20-char password'));
+      await tester.ensureVisible(find.text('20 characters'));
+      await tester.tap(find.text('20 characters'));
       await tester.pumpAndSettle();
       final generated = tester
           .widget<TextField>(editorField('Password'))
@@ -130,8 +134,8 @@ void main() {
         tester.widget<TextField>(editorField('Password')).obscureText,
         isTrue,
       );
-      await tester.ensureVisible(find.text('Copy password'));
-      await tester.tap(find.text('Copy password'));
+      await tester.ensureVisible(find.byTooltip('Copy password'));
+      await tester.tap(find.byTooltip('Copy password'));
       await tester.pumpAndSettle();
       expect(copied, generated);
       await tester.ensureVisible(
@@ -186,10 +190,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Security').first);
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.text('No short passwords found (all >= 16 chars).'),
-      160,
-    );
+    await tester.scrollUntilVisible(find.text('No short passwords'), 160);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -295,7 +296,7 @@ void main() {
       await editorTab(tester, '2FA');
       expect(
         tester
-            .widget<TextField>(editorField('TOTP secret / otpauth URI'))
+            .widget<TextField>(editorField('Setup key or otpauth link'))
             .controller!
             .text,
         original.totp,
@@ -347,12 +348,12 @@ void main() {
       await tester.ensureVisible(editorField('Title'));
       await tester.enterText(editorField('Title'), 'New account');
       await editorTab(tester, '2FA');
-      await tester.ensureVisible(editorField('TOTP secret / otpauth URI'));
+      await tester.ensureVisible(editorField('Setup key or otpauth link'));
       await tester.enterText(
-        editorField('TOTP secret / otpauth URI'),
+        editorField('Setup key or otpauth link'),
         'invalid!',
       );
-      await editorTab(tester, 'Files (0)');
+      await editorTab(tester, 'Files');
       await tester.ensureVisible(find.text('Save item'));
       await tester.tap(find.text('Save item'));
       await tester.pumpAndSettle();
@@ -363,9 +364,9 @@ void main() {
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
-      await tester.ensureVisible(editorField('TOTP secret / otpauth URI'));
+      await tester.ensureVisible(editorField('Setup key or otpauth link'));
       await tester.enterText(
-        editorField('TOTP secret / otpauth URI'),
+        editorField('Setup key or otpauth link'),
         'JBSWY3DPEHPK3PXP',
       );
       await tester.ensureVisible(find.text('Save item'));
@@ -479,7 +480,7 @@ void main() {
           .replaceAll('s', ''),
     );
     expect(remaining, inInclusiveRange(1, 60));
-    expect(find.textContaining(RegExp(r'^\d{6}$')), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^\d{3} \d{3}$')), findsOneWidget);
     expect(progress.value, closeTo(remaining / 60, 0.001));
     await show(first.copyWith(totp: 'invalid!'));
     await tester.pump();

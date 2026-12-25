@@ -7,7 +7,9 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../../web/spar_integrations.js'), 'utf8');
 
-function createHarness() {
+function createHarness(respond) {
+  // The page asks for host.json as soon as it loads.
+  const fetch = async (path, options) => path === 'host.json' ? { json: async () => ({}) } : respond(path, options);
   const settings = new Map();
   const copies = new Map();
   const stores = {
@@ -54,6 +56,7 @@ function createHarness() {
   const window = {};
   const context = vm.createContext({
     window,
+    fetch,
     Uint8Array,
     TextDecoder,
     Blob: class FakeBlob {
@@ -68,28 +71,39 @@ function createHarness() {
   return { window, settings, copies };
 }
 
-test('browser-storage keeps only the latest 7 backups and skips duplicates', async () => {
+test('browser-storage keeps only the latest 3 backups and skips duplicates', async () => {
   const { window, copies } = createHarness();
   const id = 'a'.repeat(32);
   for (let i = 0; i < 9; i++) {
     await window.sparBackupWrite('browser-storage', `encrypted-${i}`, id);
   }
   const listed = JSON.parse(await window.sparBackupList(id));
-  assert.equal(listed.length, 7);
   const values = await Promise.all(listed.map((k) => window.sparBackupRead(k)));
-  assert.deepEqual(values, [
-    'encrypted-8',
-    'encrypted-7',
-    'encrypted-6',
-    'encrypted-5',
-    'encrypted-4',
-    'encrypted-3',
-    'encrypted-2',
-  ]);
+  assert.deepEqual(values, ['encrypted-8', 'encrypted-7', 'encrypted-6']);
   await window.sparBackupWrite('browser-storage', 'encrypted-8', id);
-  const afterDup = JSON.parse(await window.sparBackupList(id));
-  assert.equal(afterDup.length, 7);
-  assert.equal(copies.size, 7);
+  assert.equal(copies.size, 3);
+});
+
+test('a cloud copy clears this vault\'s browser copies, but only once it is saved', async () => {
+  const requests = [];
+  let status = 503;
+  const { window, copies } = createHarness(async (path, options) => {
+    requests.push([options.method, path, options.headers.authorization, options.body]);
+    return { ok: status === 200, status };
+  });
+  const id = 'a'.repeat(32), code = 'ABCDEFGHIJKLMNOPQRST';
+  await window.sparBackupWrite('browser-storage', 'mine', id);
+  await window.sparBackupWrite('browser-storage', 'other', 'b'.repeat(32));
+  await assert.rejects(window.sparBackupWrite('cloud:' + code, 'newer', id));
+  status = 401;
+  await assert.rejects(window.sparBackupWrite('cloud:' + code, 'newer', id));
+  assert.equal(copies.size, 2);
+  status = 200;
+  await window.sparBackupWrite('cloud:' + code, 'newer', id);
+  assert.deepEqual([...copies.values()], ['other']);
+  assert.deepEqual(requests.at(-1), ['PUT', 'backup/' + id, 'Bearer ' + code, 'newer']);
+  await assert.rejects(window.sparBackupWrite('cloud:short', 'newer', id));
+  assert.equal(requests.length, 3);
 });
 
 test('browser-directory keeps only the latest 7 backups and skips duplicates', async () => {

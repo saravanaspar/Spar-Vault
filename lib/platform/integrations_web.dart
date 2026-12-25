@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:vault_core/vault_core.dart';
+import 'package:web/web.dart' as web;
 
+import 'cloud_copy.dart';
 import 'device_security.dart';
 import 'installed_app.dart';
 import 'key_file_result.dart';
@@ -21,6 +23,15 @@ external JSPromise<JSAny?> _write(
   JSString snapshot,
   JSString id,
 );
+
+@JS('sparCloudAvailable')
+external JSPromise<JSBoolean> _cloudAvailable();
+@JS('sparCloudList')
+external JSPromise<JSString> _cloudList(JSString code);
+@JS('sparCloudRead')
+external JSPromise<JSString> _cloudRead(JSString code, JSString name);
+@JS('sparCloudTrim')
+external JSPromise<JSAny?> _cloudTrim(JSString code, JSString id);
 
 @JS('sparBackupList')
 external JSPromise<JSString> _list(JSString id);
@@ -66,8 +77,50 @@ class PlatformIntegrations {
   );
   Future<String> readBackupCopy(String name) async =>
       (await _read(name.toJS).toDart).toDart;
+
+  /// Whether this host was set up with cloud storage for its owner.
+  Future<bool> cloudAvailable() async =>
+      (await _cloudAvailable().toDart).toDart;
+
+  /// Newest first. Null means the backup code was refused.
+  Future<List<CloudCopy>?> cloudCopies(String code) async {
+    final reply = (await _cloudList(code.toJS).toDart).toDart;
+    if (reply == 'denied') return null;
+    return [
+      for (final copy in (jsonDecode(reply) as List).cast<Map>())
+        CloudCopy(copy['name'] as String, copy['size'] as int),
+    ];
+  }
+
+  Future<String> readCloudCopy(String code, String name) async =>
+      (await _cloudRead(code.toJS, name.toJS).toDart).toDart;
+
+  /// Removes every copy of this vault except the newest.
+  Future<void> trimCloudCopies(String code, String id) async {
+    await _cloudTrim(code.toJS, id.toJS).toDart;
+  }
+
   bool get isAndroid => false;
   bool get isDesktop => false;
+
+  /// Whether the browser promised not to clear this vault to free space.
+  Future<bool?> storageProtected() async {
+    try {
+      return (await web.window.navigator.storage.persisted().toDart).toDart;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Browsers may ask the user, so call this only after a user action.
+  Future<bool> protectStorage() async {
+    try {
+      return (await web.window.navigator.storage.persist().toDart).toDart;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<DeviceSecurityStatus> deviceSecurityStatus() async =>
       const DeviceSecurityStatus();
   Future<bool> requestAuthenticationSetup(bool deviceLock) async => false;

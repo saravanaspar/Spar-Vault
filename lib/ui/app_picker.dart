@@ -52,7 +52,7 @@ class _AppPickerState extends State<AppPicker> {
                 if (snapshot.hasError) {
                   return const Center(
                     child: Text(
-                      'Could not load installed apps. Rebuild the Android app and retry.',
+                      'Installed apps could not be loaded. Close this and try again.',
                     ),
                   );
                 }

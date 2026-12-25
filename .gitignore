@@ -20,6 +20,7 @@ app.*.map.json
 node_modules/
 .npm/
 .pnpm-store/
+.wrangler/
 
 # Python native-host tooling and local virtual environments.
 __pycache__/

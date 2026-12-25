@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:vault_core/vault_core.dart';
 
 import '../platform/nearby.dart';
+import 'format.dart';
 import 'widgets.dart';
 
 Future<bool> confirmNearby(
@@ -67,7 +68,7 @@ class _NearbyConfirmationState extends State<_NearbyConfirmation> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('${widget.name} • ${widget.count} items'),
+          Text('${widget.name} • ${plural(widget.count, 'item')}'),
           const SizedBox(height: 16),
           const Text(
             'Check that both screens show this same number. No typing is needed.',
@@ -209,8 +210,7 @@ class _NearbySendDialogState extends State<NearbySendDialog> {
       );
       if (mounted) {
         setState(() {
-          result =
-              'Sent successfully. $count new items imported on ${device.name}.';
+          result = 'Sent. ${device.name} added ${plural(count, 'new item')}.';
           devices = [];
         });
       }
@@ -242,7 +242,7 @@ class _NearbySendDialogState extends State<NearbySendDialog> {
     close: sending ? 'Cancel transfer' : 'Close',
     children: [
       const InfoBox(
-        text: 'On the other device, unlock Spar Vault and open Backups → Receive. Keep both apps open on the same Wi-Fi or hotspot.',
+        text: 'On the other device, unlock Spar Vault and open Backups, then Receive. Keep both apps open on the same Wi-Fi or hotspot.',
       ),
       const SizedBox(height: 12),
       if (sending) ...[
@@ -251,7 +251,7 @@ class _NearbySendDialogState extends State<NearbySendDialog> {
         const Text('Connecting… Confirm the matching number on both devices.'),
       ],
       if (error != null)
-        Text(error!, style: const TextStyle(color: Color(0xFFFFB4AB))),
+        Text(error!, style: const TextStyle(color: dangerColor)),
       if (result != null)
         Text(result!, style: const TextStyle(color: successColor)),
       Wrap(
@@ -280,7 +280,7 @@ class _NearbySendDialogState extends State<NearbySendDialog> {
         ],
       ),
       Text(
-        '${selected.length} of ${widget.entries.length} items selected',
+        '${selected.length} of ${plural(widget.entries.length, 'item')} selected',
         style: const TextStyle(color: accent),
       ),
       ...widget.entries.map(
@@ -327,7 +327,7 @@ class _NearbySendDialogState extends State<NearbySendDialog> {
       if (searching) const LinearProgressIndicator(),
       if (!searching && devices.isEmpty && result == null)
         const Text(
-          'No receivers found. Open Receive on the other device, then search again. Wi-Fi guest networks may prevent devices from finding each other.',
+          'No devices found. Open Receive on the other device, then search again. Guest Wi-Fi often blocks this.',
         ),
       ...devices.map(
         (d) => ListTile(
@@ -429,10 +429,10 @@ class _NearbyReceiveDialogState extends State<NearbyReceiveDialog> {
       ),
       if (starting) const LinearProgressIndicator(),
       if (error != null)
-        Text(error!, style: const TextStyle(color: Color(0xFFFFB4AB))),
+        Text(error!, style: const TextStyle(color: dangerColor)),
       const SizedBox(height: 20),
       const InfoBox(
-        text: 'This device is visible while this screen is open, for up to five minutes. On the sender, select items and tap this device. Confirm the matching number on both screens. Received items are encrypted with this vault’s own key; existing items are kept.',
+        text: 'Other devices can see this one for up to five minutes. On the sender, choose items and tap this device, then check that both screens show the same number. Your existing items are kept.',
       ),
       const SizedBox(height: 12),
       const Text(

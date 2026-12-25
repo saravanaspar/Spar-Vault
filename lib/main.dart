@@ -8,23 +8,32 @@ import 'package:flutter/services.dart';
 import 'package:vault_core/vault_core.dart';
 
 import 'app/vault_controller.dart';
+import 'app/version.dart';
 import 'features/files.dart';
-import 'platform/local_store.dart';
-import 'platform/integrations.dart';
-import 'platform/nearby.dart';
-import 'ui/nearby_transfer.dart';
 import 'platform/bridge.dart';
+import 'platform/integrations.dart';
+import 'platform/updater.dart';
+import 'platform/local_store.dart';
+import 'platform/nearby.dart';
 import 'platform/picker_options.dart';
-import 'ui/entry_editor.dart';
-import 'ui/widgets.dart';
 import 'ui/authenticator_import.dart';
+import 'ui/dialogs.dart';
+import 'ui/update_dialog.dart';
+import 'ui/entry_details.dart';
+import 'ui/entry_editor.dart';
+import 'ui/format.dart';
+import 'ui/nearby_transfer.dart';
+import 'ui/toast.dart';
+import 'ui/widgets.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   LicenseRegistry.addLicense(() async* {
     for (final entry in <String, String>{
       'Spar Vault': 'LICENSE',
-      'DejaVu fonts': 'assets/fonts/LICENSE.txt',
+      'DejaVu Sans Mono': 'assets/fonts/LICENSE.txt',
+      'Inter': 'third_party/licenses/Inter-OFL.txt',
+      'Noto fonts': 'third_party/licenses/Noto-OFL.txt',
       'Flutter': 'third_party/licenses/Flutter.txt',
       'ZXing': 'third_party/licenses/ZXing-Apache-2.0.txt',
       'libfido2': 'third_party/licenses/libfido2.txt',
@@ -53,100 +62,8 @@ class SparVaultApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     title: 'Spar Vault',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      fontFamily: 'LocalSans',
-      useMaterial3: true,
-      brightness: Brightness.dark,
-      scaffoldBackgroundColor: ink,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: accent,
-        brightness: Brightness.dark,
-        surface: panel,
-        primary: accent,
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: surface,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: borderSubtle),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: borderSubtle),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: accent, width: 1.5),
-        ),
-        labelStyle: const TextStyle(color: dimText),
-      ),
-      cardTheme: CardThemeData(
-        color: panel,
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: borderSubtle),
-        ),
-      ),
-      dialogTheme: DialogThemeData(
-        backgroundColor: panel,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: panel,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-      ),
-      snackBarTheme: SnackBarThemeData(
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: surface,
-        contentTextStyle: const TextStyle(color: Color(0xFFF5F7FF)),
-        actionTextColor: accent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      ),
-      dividerTheme: const DividerThemeData(color: borderSubtle),
-      chipTheme: ChipThemeData(
-        backgroundColor: surface,
-        selectedColor: accentDim,
-        side: const BorderSide(color: borderSubtle),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        labelStyle: const TextStyle(color: dimText, fontSize: 13),
-      ),
-      navigationRailTheme: const NavigationRailThemeData(
-        backgroundColor: panel,
-        indicatorColor: accentDim,
-        selectedIconTheme: IconThemeData(color: accent),
-        unselectedIconTheme: IconThemeData(color: dimText),
-        selectedLabelTextStyle: TextStyle(
-          color: accent,
-          fontWeight: FontWeight.w600,
-          fontSize: 12,
-        ),
-        unselectedLabelTextStyle: TextStyle(color: dimText, fontSize: 12),
-      ),
-      navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: panel,
-        indicatorColor: accentDim,
-        surfaceTintColor: Colors.transparent,
-        iconTheme: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) {
-            return const IconThemeData(color: accent);
-          }
-          return const IconThemeData(color: dimText);
-        }),
-        labelTextStyle: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) {
-            return const TextStyle(
-              color: accent,
-              fontWeight: FontWeight.w600,
-              fontSize: 12,
-            );
-          }
-          return const TextStyle(color: dimText, fontSize: 12);
-        }),
-      ),
-    ),
+    theme: sparTheme(),
+    builder: (context, child) => ToastHost(child: child!),
     home: VaultHome(
       store: store ?? createLocalStore(),
       now: now,
@@ -182,7 +99,9 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
   final keyInput = TextEditingController(),
       passwordInput = TextEditingController(),
       confirmInput = TextEditingController(),
+      confirmPassword = TextEditingController(),
       search = TextEditingController();
+  final unlockFocus = FocusNode(), searchFocus = FocusNode();
   MasterKey? generated;
   VerifiedBackup? staged;
   Timer? idleTimer, clipboardTimer;
@@ -190,7 +109,12 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
   Completer<bool>? foregroundWait;
   DateTime? lastActivity, copiedAt, lastAutomaticBackup;
   String? copiedValue, startupError, backupError, lastAutoSnapshot;
-  bool backupRetryBlocked = false;
+  // Problems shown beside the field or box that caused them.
+  String? unlockError, keyError, savedError, passwordError, repeatError;
+  bool backupRetryBlocked = false, backupReminderHidden = false;
+  bool? storageProtected;
+  bool cloudAvailable = false;
+  (String, ToastKind)? heldMessage;
   Timer? backupRetryTimer;
   bool acknowledged = false,
       wasUnlocked = false,
@@ -220,16 +144,24 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
 
   Future<void> _initialize() async {
     try {
+      // Decided before the first page shows, so its buttons never move.
+      cloudAvailable = await integrations.cloudAvailable().timeout(
+        const Duration(seconds: 2),
+        onTimeout: () => false,
+      );
       await vault.initialize();
       if (mounted) {
         passwordMode = vault.passwordEnabled;
         await _biometricState();
+        await _storageState();
+        if (!mounted) return;
         setState(() => startupError = null);
+        _focusUnlock();
       }
     } catch (_) {
       if (mounted) {
         setState(
-          () => startupError = 'Local storage is unavailable or invalid. Keep your backup and retry after checking storage.',
+          () => startupError = 'The vault on this device could not be read. Keep your backup safe, check the device storage and try again.',
         );
       }
     }
@@ -250,6 +182,45 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
       deviceUnlockReady = false;
       if (integrations.isAndroid || integrations.isDesktop) integrationError = 'System authentication integration is unavailable. Rebuild the app after installing this update.';
     }
+  }
+
+  Future<void> _storageState() async {
+    final value = await integrations.storageProtected();
+    if (mounted) setState(() => storageProtected = value);
+  }
+
+  /// The backup code while cloud backup is on. It lives in the encrypted vault.
+  String? get _cloudCode {
+    final prefs = vault.preferences;
+    return prefs.backupEnabled && prefs.backupDirectory.startsWith('cloud:')
+        ? prefs.backupDirectory.substring(6)
+        : null;
+  }
+
+  Future<void> _protectStorage() async {
+    await integrations.protectStorage();
+    await _storageState();
+  }
+
+  /// Puts the cursor in the unlock field where no touch keyboard would cover
+  /// the screen and no quicker unlock method is ready.
+  void _focusUnlock() {
+    if (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS ||
+        biometricReady ||
+        deviceUnlockReady) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          vault.initialized &&
+          vault.hasVault &&
+          !vault.unlocked &&
+          generated == null &&
+          !Navigator.of(context).canPop()) {
+        unlockFocus.requestFocus();
+      }
+    });
   }
 
   Future<void> _refreshDeviceSecurity() async {
@@ -274,8 +245,12 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
       passwordInput.clear();
       keyInput.clear();
       confirmInput.clear();
+      confirmPassword.clear();
+      unlockError = null;
+      backupReminderHidden = false;
       section = 0;
       page = 0;
+      filter = 0;
     }
     wasUnlocked = vault.unlocked;
     if (vault.unlocked && !vault.busy) {
@@ -288,10 +263,22 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
   bool _keyEvent(KeyEvent e) {
     if (e is KeyDownEvent) {
       _touch();
-      if (HardwareKeyboard.instance.isControlPressed &&
-          e.logicalKey == LogicalKeyboardKey.keyL) {
-        _lock();
-        return true;
+      final keyboard = HardwareKeyboard.instance;
+      if (active && (keyboard.isControlPressed || keyboard.isMetaPressed)) {
+        if (e.logicalKey == LogicalKeyboardKey.keyL) {
+          _lock();
+          return true;
+        }
+        if (e.logicalKey == LogicalKeyboardKey.keyF &&
+            vault.unlocked &&
+            vault.entries.isNotEmpty &&
+            !Navigator.of(context).canPop()) {
+          setState(() => section = 0);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && vault.unlocked) searchFocus.requestFocus();
+          });
+          return true;
+        }
       }
     }
     return false;
@@ -300,14 +287,14 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
   void _touch() {
     if (!active) return;
     if (_expired()) {
-      _lock();
+      _lockIdle();
       return;
     }
     lastActivity = now;
     idleTimer?.cancel();
     idleTimer = Timer(
       Duration(minutes: vault.unlocked ? vault.preferences.idleMinutes : 5),
-      _lock,
+      _lockIdle,
     );
     _syncIntegrations();
   }
@@ -315,6 +302,18 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
   bool _expired() =>
       lastActivity != null &&
       (now.isBefore(lastActivity!) || !now.isBefore(deadline));
+
+  /// Locks and says why, so a vanished screen is not a mystery.
+  void _lockIdle() {
+    final reason = vault.unlocked
+        ? 'Locked after ${plural(vault.preferences.idleMinutes, 'minute')} without activity.'
+        : generated != null
+        ? 'Setup timed out and that key was discarded. Start again to get a new one.'
+        : null;
+    _lock();
+    if (reason != null) _message(reason);
+  }
+
   void _lock() {
     if (foregroundWait?.isCompleted == false) foregroundWait!.complete(false);
     foregroundWait = null;
@@ -328,6 +327,9 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     keyInput.clear();
     passwordInput.clear();
     confirmInput.clear();
+    confirmPassword.clear();
+    unlockError = null;
+    _clearSetupErrors();
     acknowledged = false;
     vault.lock();
     unawaited(integrations.cancelBiometric().catchError((_) {}));
@@ -335,16 +337,24 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     _syncIntegrations();
     Navigator.of(context).popUntil((r) => r.isFirst);
     unawaited(_clearClipboard());
+    _focusUnlock();
   }
+
+  void _clearSetupErrors() =>
+      keyError = savedError = passwordError = repeatError = null;
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     lifecycle = state;
     if (state == AppLifecycleState.resumed) {
-      if (active && _expired()) _lock();
+      if (active && _expired()) _lockIdle();
       privacy?.remove();
       privacy?.dispose();
       privacy = null;
+      if (heldMessage case (final text, final kind)) {
+        heldMessage = null;
+        _message(text, kind: kind);
+      }
       if (foregroundWait?.isCompleted == false) foregroundWait!.complete(true);
       foregroundWait = null;
       unawaited(_refreshDeviceSecurity());
@@ -354,6 +364,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
         unawaited(_clearClipboard());
       }
     } else {
+      ToastHost.of(context)?.clear();
       if (privacy == null) {
         privacy = OverlayEntry(
           builder: (_) => ColoredBox(
@@ -467,7 +478,9 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
         });
         if (mounted) {
           setState(
-            () => backupError = 'Automatic backup failed. Select the folder again or export a backup now.',
+            () => backupError = _cloudCode == null
+                ? 'The last automatic backup failed. Choose the folder again or export a backup now.'
+                : 'The last change is not in the cloud yet. The app keeps trying while your vault is open.',
           );
         }
       }
@@ -478,55 +491,50 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     Future<void> Function() task, {
     String? failureMessage,
   }) async {
+    void failed(String text) => _message(text, kind: ToastKind.error);
     try {
       await task();
     } on SessionExpired {
-      _message('Session expired. Unlock again.');
+      failed('The vault is locked. Unlock it and try again.');
     } on ConcurrentVaultChange {
-      _message(
-        'Another process changed this vault. Lock and reopen before trying again.',
+      failed(
+        'This vault was changed in another window. Lock and unlock it to see the latest version.',
       );
     } on VaultOpenFailure {
-      _message(
-        'Cannot open: wrong credentials, damaged backup, or unsupported format. Your current vault was kept.',
+      failed(
+        'That didn’t open the vault. Check the credentials and the file. Nothing was changed.',
       );
     } on FormatException catch (e) {
-      _message(e.message);
+      failed(e.message);
     } on PlatformException catch (e) {
       _message(
-        e.message ?? 'Android integration is unavailable. Rebuild the app or review device settings.',
+        e.message ?? 'Your device refused the request. Check its security settings and try again.',
+        kind: e.code == 'cancelled' ? ToastKind.info : ToastKind.error,
       );
     } on MissingPluginException {
-      _message(
-        'Stop and rebuild the Android app to install the native integration update.',
-      );
+      failed('This build is missing a device feature. Reinstall the app.');
     } catch (error) {
       debugPrint('Spar Vault: operation failed (${error.runtimeType}).');
-      _message(
-        failureMessage ?? 'Operation failed. Check permissions, storage and the selected file.',
+      failed(
+        failureMessage ?? 'That didn’t work. Check permissions, free space and the chosen file.',
       );
     }
   }
 
-  void _message(String text) {
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Row(
-            children: [
-              const Icon(Icons.info_outline, color: accent, size: 18),
-              const SizedBox(width: 12),
-              Expanded(child: Text(text)),
-            ],
-          ),
-        ),
-      );
+  /// Held while the privacy cover is up, because messages show above it.
+  void _message(String text, {ToastKind kind = ToastKind.info}) {
+    if (!mounted) return;
+    if (privacy != null) {
+      heldMessage = (text, kind);
+    } else {
+      ToastHost.of(context)?.show(text, kind: kind);
     }
   }
 
-  Future<T?> _dialog<T>(Widget child) async {
+  Future<T?> _dialog<T>(Widget child, {bool dismissible = true}) async {
     final route = DialogRoute<T>(
       context: context,
+      barrierDismissible: dismissible,
       builder: (_) => Listener(
         onPointerDown: (_) => _touch(),
         onPointerSignal: (_) => _touch(),
@@ -539,11 +547,19 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     return result;
   }
 
-  Future<bool> _confirm(String title, String text) async =>
+  Future<bool> _confirm(
+    String title,
+    String text, {
+    String action = 'Continue',
+    bool danger = false,
+  }) async =>
       await _dialog<bool>(
         AlertDialog(
           title: Text(title),
-          content: Text(text),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: SingleChildScrollView(child: Text(text)),
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -551,7 +567,13 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Continue'),
+              style: danger
+                  ? FilledButton.styleFrom(
+                      backgroundColor: dangerColor,
+                      foregroundColor: const Color(0xFF3B0A0A),
+                    )
+                  : null,
+              child: Text(action),
             ),
           ],
         ),
@@ -592,7 +614,10 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
       const Duration(seconds: 20),
       () => unawaited(_clearClipboard()),
     );
-    _message('Copied. Clipboard clearing is attempted after 20 seconds.');
+    _message(
+      'Copied. The clipboard is cleared in 20 seconds if possible.',
+      kind: ToastKind.success,
+    );
   }
 
   Future<bool> _save(
@@ -637,10 +662,11 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
       if (result == KeyFileSaveResult.saved) {
         _message(
           'Key file saved. The selected folder now has the current key.',
+          kind: ToastKind.success,
         );
       } else if (result == KeyFileSaveResult.downloadRequested) {
         _message(
-          'Key download requested. This browser controls duplicate filenames; replace the old file manually or use the native app for folder saving.',
+          'Key file sent to your downloads. If an older copy is there, make sure you keep the new one.',
         );
       }
     } finally {
@@ -655,50 +681,84 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
       acknowledged = false;
       confirmInput.clear();
       passwordInput.clear();
+      confirmPassword.clear();
+      _clearSetupErrors();
     });
     _touch();
   }
 
-  bool _matches(MasterKey key, String text) {
-    MasterKey? other;
-    try {
-      other = MasterKey.parse(text);
-      return key.matches(other);
-    } on FormatException {
-      return false;
-    } finally {
-      other?.destroy();
-    }
-  }
-
   Future<void> _create() async {
     final key = generated;
-    if (key == null || !acknowledged) {
-      throw const FormatException('Confirm that you saved the key.');
+    if (key == null) return;
+    final result = enrollPassword
+        ? checkNewPassword(passwordInput.text, confirmPassword.text)
+        : (password: null, confirm: null);
+    setState(() {
+      keyError = keyMatches(key, confirmInput.text)
+          ? null
+          : confirmInput.text.trim().isEmpty
+          ? 'Re-enter the key, or choose the file you just saved.'
+          : 'This isn’t the key shown above.';
+      savedError = acknowledged ? null : 'Confirm this to continue.';
+      passwordError = result.password;
+      repeatError = result.confirm;
+    });
+    if (keyError != null ||
+        savedError != null ||
+        passwordError != null ||
+        repeatError != null) {
+      return;
     }
-    if (!_matches(key, confirmInput.text)) {
-      throw const FormatException('Re-enter the complete key exactly.');
-    }
-    if (enrollPassword) validateUnlockPassword(passwordInput.text);
     generated = null;
     await vault.create(
       key,
       password: enrollPassword ? passwordInput.text : null,
     );
     passwordMode = vault.passwordEnabled;
+    unawaited(_protectStorage());
   }
 
   Future<void> _unlock() async {
-    if (passwordMode) {
-      await vault.unlockWithPassword(passwordInput.text);
-    } else {
-      await vault.unlock(MasterKey.parse(keyInput.text));
+    if (vault.busy) return;
+    final input = passwordMode ? passwordInput : keyInput;
+    if (input.text.trim().isEmpty) {
+      setState(
+        () => unlockError = passwordMode
+            ? 'Enter your unlock password.'
+            : 'Enter your secure key.',
+      );
+      unlockFocus.requestFocus();
+      return;
     }
-    passwordInput.clear();
-    keyInput.clear();
+    setState(() => unlockError = null);
+    String? problem;
+    try {
+      if (passwordMode) {
+        await vault.unlockWithPassword(input.text);
+      } else {
+        await vault.unlock(MasterKey.parse(input.text));
+      }
+    } on VaultOpenFailure {
+      problem = passwordMode
+          ? 'That password doesn’t open this vault. Try again, or use your secure key.'
+          : 'That key doesn’t open this vault. Check that it’s the latest one.';
+    } on FormatException catch (e) {
+      problem = e.message;
+    }
+    if (problem == null) {
+      passwordInput.clear();
+      keyInput.clear();
+    } else if (mounted && !vault.unlocked) {
+      setState(() => unlockError = problem);
+      unlockFocus.requestFocus();
+      input.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: input.text.length,
+      );
+    }
   }
 
-  Future<void> _importKey({bool unlock = true}) async {
+  Future<void> _importKey() async {
     final epoch = secretEpoch;
     final key = await pickMasterKey();
     if (key == null) return;
@@ -706,12 +766,7 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
       key.destroy();
       return;
     }
-    if (unlock) {
-      await vault.unlock(key);
-    } else {
-      keyInput.text = key.display();
-      key.destroy();
-    }
+    await vault.unlock(key);
     _touch();
   }
 
@@ -797,7 +852,12 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
       if (await _save('spar-vault-${vault.revision}.svlt', bytes, [
         'svlt',
       ], mime: 'application/json')) {
-        _message('Encrypted backup saved or download requested.');
+        _message(
+          kIsWeb
+              ? 'Backup sent to your downloads. Move it somewhere safe.'
+              : 'Encrypted backup saved.',
+          kind: ToastKind.success,
+        );
         if (vault.unlocked && epoch == secretEpoch) {
           await vault.updatePreferences(
             vault.preferences.copyWith(lastBackupAt: now.toUtc()),
@@ -809,46 +869,58 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _restore({String? snapshot, bool verifyOnly = false}) async {
+  /// Returns whether the vault on this device was replaced.
+  Future<bool> _restore({String? snapshot, bool verifyOnly = false}) async {
     snapshot ??= await pickBackup();
-    if (snapshot == null || !mounted) return;
-    final bundle = VaultBundle.parse(snapshot), epoch = secretEpoch;
-    final credentials = await _dialog<UnlockChoice>(
-      BackupCredentials(bundle: bundle, touch: _touch),
+    if (snapshot == null || !mounted) return false;
+    final source = snapshot,
+        bundle = VaultBundle.parse(source),
+        epoch = secretEpoch;
+    final checked = await _dialog<VerifiedBackup>(
+      BackupCredentials(
+        bundle: bundle,
+        touch: _touch,
+        verify: (choice) => vault.verifyBackup(
+          source,
+          key: choice.usePassword ? null : MasterKey.parse(choice.value),
+          password: choice.usePassword ? choice.value : null,
+        ),
+      ),
+      dismissible: false,
     );
-    if (credentials == null || epoch != secretEpoch) return;
-    final key = credentials.usePassword
-        ? null
-        : MasterKey.parse(credentials.value);
-    final checked = await vault.verifyBackup(
-      snapshot,
-      key: key,
-      password: credentials.usePassword ? credentials.value : null,
-    );
+    if (checked == null) return false;
     if (epoch != secretEpoch) {
       checked.destroy();
-      return;
+      return false;
     }
     staged = checked;
     _touch();
+    final items = plural(checked.data.entries.length, 'item');
     try {
-      final summary =
-          'Authenticated backup: ${checked.data.entries.length} items, revision ${checked.bundle.header.revision}.\n\n${verifyOnly ? 'The current vault will stay in place.' : 'Restoring replaces the current local vault. Export it first if you need it. No account reset is available.'}';
-      if (!await _confirm(
-            verifyOnly ? 'Backup verified' : 'Restore verified backup?',
-            summary,
-          ) ||
-          epoch != secretEpoch) {
-        return;
-      }
       if (verifyOnly) {
-        _message('Backup authenticated successfully.');
-        return;
+        _message(
+          'This backup works and holds $items. Your vault was not changed.',
+          kind: ToastKind.success,
+        );
+        return false;
+      }
+      if (vault.hasVault &&
+          (!await _confirm(
+                'Replace this vault?',
+                'The backup holds $items. Restoring it removes everything in the vault on this device. Export that vault first if you may need it.',
+                action: 'Replace vault',
+                danger: true,
+              ) ||
+              epoch != secretEpoch)) {
+        return false;
       }
       await vault.restoreVerified(checked);
+      _message('Restored $items.', kind: ToastKind.success);
+      unawaited(_protectStorage());
       await _clearDeviceBindings();
       passwordMode = vault.passwordEnabled;
       await _biometricState();
+      return true;
     } finally {
       checked.destroy();
       if (identical(staged, checked)) staged = null;
@@ -905,179 +977,93 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
           Navigator.pop(context);
           unawaited(_act(() => _edit(entry)));
         },
-        remove: () async {
+        remove: () => _act(() async {
           if (await _confirm(
-                'Delete item?',
-                'A deletion record is retained for merge previews. Old backups still contain this item.',
+                'Delete “${entry.title}”?',
+                'You can’t undo this. Older backups still contain the item.',
+                action: 'Delete',
+                danger: true,
               ) &&
               epoch == secretEpoch) {
             await vault.delete(entry.id);
-            if (mounted) Navigator.pop(context);
+            if (!mounted || epoch != secretEpoch) return;
+            Navigator.pop(context);
+            _message('Item deleted.', kind: ToastKind.success);
           }
-        },
+        }),
       ),
     );
   }
 
   Future<void> _passwordSettings() async {
     _requireSession();
-    final epoch = secretEpoch;
-    final input = TextEditingController(), confirm = TextEditingController();
-    try {
-      final accept = await _dialog<bool>(
-        AlertDialog(
-          title: Text(
-            vault.passwordEnabled
-                ? 'Change unlock password'
-                : 'Enable password unlock',
-          ),
-          content: SizedBox(
-            width: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  'Use a unique passphrase of at least 15 characters. Password and secure key can each unlock this vault. There is no provider reset.',
-                ),
-                const SizedBox(height: 16),
-                VField(
-                  controller: input,
-                  label: 'New unlock password',
-                  secret: true,
-                  touch: _touch,
-                ),
-                const SizedBox(height: 12),
-                VField(
-                  controller: confirm,
-                  label: 'Confirm new password',
-                  secret: true,
-                  touch: _touch,
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      );
-      if (accept == true && epoch == secretEpoch) {
-        if (input.text != confirm.text) {
-          throw const FormatException('Passwords do not match.');
-        }
-        await vault.setPassword(input.text);
-        passwordMode = true;
-        _message('Password unlock enabled. Your secure key still works.');
-      }
-    } finally {
-      input.clear();
-      confirm.clear();
-      input.dispose();
-      confirm.dispose();
+    final epoch = secretEpoch, changing = vault.passwordEnabled;
+    final password = await _dialog<String>(
+      PasswordDialog(changing: changing, touch: _touch),
+      dismissible: false,
+    );
+    if (password == null || epoch != secretEpoch) return;
+    await vault.setPassword(password);
+    passwordMode = true;
+    _message(
+      changing ? 'Unlock password changed.' : 'Password unlock is on.',
+      kind: ToastKind.success,
+    );
+  }
+
+  Future<void> _removePassword() async {
+    if (!await _confirm(
+      'Turn off password unlock?',
+      'You will need your secure key to open this vault. Check that you still have it.',
+      action: 'Turn off',
+      danger: true,
+    )) {
+      return;
     }
+    await vault.setPassword(null);
+    passwordMode = false;
+    _message('Password unlock is off.', kind: ToastKind.success);
   }
 
   Future<void> _rotate() async {
     _requireSession();
     if (!await _confirm(
-      'Rotate the secure key?',
-      'This re-encrypts the current vault. Old backups still require their old credentials. Save the new key and export a fresh backup after rotation.',
+      'Replace the secure key?',
+      'The vault is encrypted again with a new key, and quick unlock is turned off on this device. Older backups still need the old key, so keep it with them.',
     )) {
       return;
     }
+    _requireSession();
     var committed = false;
     final next = MasterKey.generate(), epoch = secretEpoch;
+    final needsPassword = vault.passwordEnabled;
     generated = next;
     _touch();
-    final typed = TextEditingController(), password = TextEditingController();
     try {
-      final accepted = await _dialog<bool>(
-        AlertDialog(
-          title: const Text('Save your new secure key'),
-          content: SizedBox(
-            width: 480,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    next.display(),
-                    style: const TextStyle(fontFamily: 'LocalMono'),
-                  ),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      TextButton(
-                        onPressed: () =>
-                            _copy(next.display(), enrollment: next),
-                        child: const Text('Copy master key'),
-                      ),
-                      TextButton(
-                        onPressed: () => _act(() => _saveKey(next)),
-                        child: const Text('Save key file'),
-                      ),
-                    ],
-                  ),
-                  VField(
-                    controller: typed,
-                    label: 'Re-enter new key',
-                    secret: true,
-                    touch: _touch,
-                  ),
-                  if (vault.passwordEnabled) ...[
-                    const SizedBox(height: 12),
-                    VField(
-                      controller: password,
-                      label: 'New unlock password (15+ characters)',
-                      secret: true,
-                      touch: _touch,
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Rotate'),
-            ),
-          ],
+      final password = await _dialog<String>(
+        RotateKeyDialog(
+          display: next.display(),
+          matches: (text) => keyMatches(next, text),
+          needsPassword: needsPassword,
+          touch: _touch,
+          copy: () => _act(() => _copy(next.display(), enrollment: next)),
+          save: () => _act(() => _saveKey(next)),
         ),
+        dismissible: false,
       );
-      if (accepted != true || epoch != secretEpoch) return;
-      if (!_matches(next, typed.text)) {
-        throw const FormatException('New key confirmation does not match.');
-      }
+      if (password == null || epoch != secretEpoch) return;
       generated = null;
-      await vault.rotateKey(
-        next,
-        password: vault.passwordEnabled ? password.text : null,
-      );
+      await vault.rotateKey(next, password: needsPassword ? password : null);
       committed = true;
       await _clearDeviceBindings();
       await _biometricState();
       _message(
-        'Key rotated. Export a fresh backup and re-enable biometrics if needed.',
+        _cloudCode == null ? 'Secure key replaced. Export a fresh backup now.' : 'Secure key replaced. Now delete the older cloud copies under Backups.',
+        kind: ToastKind.success,
       );
     } finally {
       if (identical(generated, next)) generated = null;
       if (!committed) next.destroy();
-      typed.clear();
-      password.clear();
-      typed.dispose();
-      password.dispose();
     }
   }
 
@@ -1176,32 +1162,132 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     final selected = await integrations.requestAutofill();
     await _refreshDeviceSecurity();
     _message(
-      selected ? 'Spar Vault is selected as the Android autofill service.' : 'Spar Vault is not selected. Autofill stays inactive until you select it in Android settings.',
+      selected ? 'Spar Vault is now your autofill service.' : 'Spar Vault is not selected. Autofill stays off until you choose it in Android settings.',
     );
   }
 
   Future<void> _localBackupCopies() async {
     final names = await integrations.backupCopies(vault.vaultId!);
     if (names.isEmpty) {
-      _message('No browser copies saved. Export an independent backup.');
+      _message('No copies in this browser yet.');
       return;
     }
-    final name = await _dialog<String>(
-      SimpleDialog(
-        title: const Text('Browser backup copies'),
-        children: names
-            .map(
-              (n) => SimpleDialogOption(
-                onPressed: () => Navigator.pop(context, n),
-                child: Text(n, style: const TextStyle(fontSize: 12)),
-              ),
-            )
-            .toList(),
-      ),
-    );
+    final name = await _chooseCopy('Copies in this browser', {
+      for (final name in names) name: _copyDate(name),
+    });
     if (name != null) {
       await _restore(snapshot: await integrations.readBackupCopy(name));
     }
+  }
+
+  /// Shows labels and returns the chosen name.
+  Future<String?> _chooseCopy(String title, Map<String, String> copies) =>
+      _dialog<String>(
+        SimpleDialog(
+          title: Text(title),
+          children: [
+            for (final copy in copies.entries)
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                leading: const Icon(Icons.history_rounded, color: dimText),
+                title: Text(copy.value),
+                onTap: () => Navigator.pop(context, copy.key),
+              ),
+          ],
+        ),
+      );
+
+  Future<CloudConnection?> _connectCloud({required bool restoring}) =>
+      _dialog<CloudConnection>(
+        CloudCodeDialog(
+          restoring: restoring,
+          touch: _touch,
+          connect: integrations.cloudCopies,
+        ),
+        dismissible: false,
+      );
+
+  Future<void> _useCloud(String code) async {
+    _requireSession();
+    backupError = null;
+    lastAutoSnapshot = null;
+    await vault.updatePreferences(
+      vault.preferences.copyWith(
+        backupEnabled: true,
+        backupDirectory: 'cloud:$code',
+      ),
+    );
+  }
+
+  Future<void> _turnOnCloud() async {
+    _requireSession();
+    final epoch = secretEpoch, found = await _connectCloud(restoring: false);
+    if (found == null || epoch != secretEpoch) return;
+    await _useCloud(found.code);
+    _message('Cloud backup is on.', kind: ToastKind.success);
+  }
+
+  Future<void> _restoreFromCloud() async {
+    final epoch = secretEpoch, found = await _connectCloud(restoring: true);
+    if (found == null || epoch != secretEpoch) return;
+    await _restoreCloudCopy(found);
+  }
+
+  Future<void> _restoreCloudCopy(CloudConnection cloud) async {
+    if (cloud.copies.isEmpty) {
+      _message('There are no copies in the cloud yet.');
+      return;
+    }
+    final epoch = secretEpoch;
+    final name = await _chooseCopy('Cloud copies', {
+      for (final copy in cloud.copies)
+        copy.name: '${formatDateTime(copy.time)} · ${formatBytes(copy.size)}',
+    });
+    if (name == null || epoch != secretEpoch) return;
+    final snapshot = await integrations.readCloudCopy(cloud.code, name);
+    if (epoch != secretEpoch) return;
+    if (await _restore(snapshot: snapshot)) await _useCloud(cloud.code);
+  }
+
+  Future<void> _seeCloudCopies(String code) async {
+    final epoch = secretEpoch, copies = await integrations.cloudCopies(code);
+    if (epoch != secretEpoch) return;
+    if (copies == null) {
+      _message(
+        'Your backup code was changed. Turn cloud backup off and on again.',
+        kind: ToastKind.error,
+      );
+      return;
+    }
+    await _restoreCloudCopy((code: code, copies: copies));
+  }
+
+  Future<void> _trimCloud(String code) async {
+    if (!await _confirm(
+      'Delete older cloud copies?',
+      'The current version of your vault stays in the cloud. Do this after you replace the secure key, because older copies still open with the old key.',
+      action: 'Delete older copies',
+      danger: true,
+    )) {
+      return;
+    }
+    _requireSession();
+    final id = vault.vaultId!, epoch = secretEpoch;
+    // The newest copy is kept, so make sure it is the current version.
+    await integrations.writeBackup('cloud:$code', vault.encryptedBackup!, id);
+    if (epoch != secretEpoch) return;
+    await integrations.trimCloudCopies(code, id);
+    _message('Older cloud copies deleted.', kind: ToastKind.success);
+  }
+
+  /// Copy names hold their creation time in milliseconds.
+  String _copyDate(String name) {
+    final time = int.tryParse(
+      RegExp(r'-(\d{16})-').firstMatch(name)?.group(1) ?? '',
+    );
+    return time == null
+        ? name
+        : formatDateTime(DateTime.fromMillisecondsSinceEpoch(time));
   }
 
   Future<void> _chooseAutomaticBackup() async {
@@ -1210,8 +1296,8 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     if (dir == null || epoch != secretEpoch) return;
     if (dir == 'browser-storage' &&
         !await _confirm(
-          'Browser backup copies',
-          'Your browser cannot write to a selected folder. These seven encrypted copies live in the same browser storage and will also disappear if site data is cleared. Export independent backups regularly.',
+          'Keep copies in this browser?',
+          'This browser can’t save to a folder. The three newest encrypted copies stay in browser storage and disappear if you clear site data, so keep exporting backups too.',
         )) {
       return;
     }
@@ -1254,10 +1340,9 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(origin),
-              const Text(
-                'Only this exact HTTPS origin receives the selected login.',
-              ),
+              Text(origin, style: const TextStyle(color: textColor)),
+              const SizedBox(height: 4),
+              const Text('Only this site receives the login you choose.'),
               const SizedBox(height: 12),
               Flexible(
                 child: ListView(
@@ -1345,348 +1430,534 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     unawaited(bridge.stop());
     unawaited(nearby.stop());
     unawaited(_clearClipboard());
-    for (final c in [keyInput, passwordInput, confirmInput, search]) {
+    for (final c in [
+      keyInput,
+      passwordInput,
+      confirmInput,
+      confirmPassword,
+      search,
+    ]) {
       c.clear();
       c.dispose();
     }
+    unlockFocus.dispose();
+    searchFocus.dispose();
     super.dispose();
+  }
+
+  bool get _wide => MediaQuery.sizeOf(context).width >= railBreakpoint;
+  bool get _compact => MediaQuery.sizeOf(context).width < compactBreakpoint;
+  String get _appName =>
+      integrations.isAndroid && !kReleaseMode ? 'Spar Vault Dev' : 'Spar Vault';
+
+  /// Automatic copies in a folder count; copies inside the browser do not,
+  /// because they are lost together with the vault.
+  bool get _backupOverdue {
+    if (vault.entries.isEmpty) return false;
+    final prefs = vault.preferences;
+    if (prefs.backupEnabled && prefs.backupDirectory != 'browser-storage') {
+      return backupError != null;
+    }
+    final last = prefs.lastBackupAt;
+    return last == null ||
+        now.difference(last).inDays >= prefs.backupReminderDays;
+  }
+
+  String get _backupSummary {
+    if (backupError != null) return backupError!;
+    if (_cloudCode != null) {
+      return lastAutomaticBackup == null
+          ? 'Saving your vault to the cloud…'
+          : 'Your vault is backed up to the cloud.';
+    }
+    if (lastAutomaticBackup != null) {
+      return 'An automatic copy was saved this session.';
+    }
+    final last = vault.preferences.lastBackupAt;
+    return last == null
+        ? 'You haven’t exported a backup yet.'
+        : 'Last backup exported ${timeAgo(last, now)}.';
+  }
+
+  void _open(int target) {
+    _touch();
+    setState(() => section = target);
   }
 
   @override
   Widget build(BuildContext context) => Listener(
     onPointerDown: (_) => _touch(),
     onPointerSignal: (_) => _touch(),
-    child: Scaffold(
-      appBar: AppBar(
-        title: Row(
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: Image.asset(
-                'assets/branding/app_icon.png',
-                width: 24,
-                height: 24,
-              ),
-            ),
-            const SizedBox(width: 10),
-            Flexible(
-              child: Text(
-                integrations.isAndroid && !kReleaseMode
-                    ? 'Spar Vault Dev'
-                    : 'Spar Vault',
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            if (vault.unlocked && MediaQuery.sizeOf(context).width > 600) ...[
-              const SizedBox(width: 12),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: accentDim,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  'Local • encrypted',
-                  style: Theme.of(context).textTheme.labelSmall
-                      ?.copyWith(color: accent),
-                ),
-              ),
-            ],
-          ],
-        ),
-        actions: [
-          if (vault.unlocked)
-            IconButton(
-              tooltip: 'Lock vault (Ctrl+L)',
-              onPressed: _lock,
-              icon: const Icon(Icons.lock_outline),
-            ),
-        ],
-      ),
-      body: !vault.initialized
-          ? Center(
-              child: startupError == null
-                  ? const CircularProgressIndicator()
-                  : Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(startupError!),
-                        TextButton(
-                          onPressed: _initialize,
-                          child: const Text('Retry'),
-                        ),
-                        if (vault.hasVault)
-                          TextButton(
-                            onPressed: () => _act(() => _restore()),
-                            child: const Text('Recover from encrypted backup'),
-                          ),
-                      ],
+    // Back returns to the list before it leaves the app.
+    child: PopScope(
+      canPop: !vault.unlocked || section == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _open(0);
+      },
+      child: Scaffold(
+        appBar: vault.unlocked
+            ? AppBar(
+                title: Row(
+                  children: [
+                    const BrandMark(size: 28),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Text(_appName, overflow: TextOverflow.ellipsis),
                     ),
-            )
-          : vault.unlocked
-          ? _workspace()
-          : _locked(),
-      bottomNavigationBar:
-          vault.unlocked && MediaQuery.sizeOf(context).width < 850
-          ? NavigationBar(
-              selectedIndex: section,
-              onDestinationSelected: (s) {
-                _touch();
-                setState(() => section = s);
-              },
-              destinations: destinations,
-            )
-          : null,
+                  ],
+                ),
+                actions: [
+                  IconButton(
+                    tooltip: 'Lock vault (Ctrl+L)',
+                    onPressed: _lock,
+                    icon: const Icon(Icons.lock_outline_rounded),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+              )
+            : null,
+        body: !vault.initialized
+            ? _starting()
+            : vault.unlocked
+            ? _workspace()
+            : _locked(),
+        floatingActionButton:
+            vault.unlocked &&
+                section == 0 &&
+                _compact &&
+                vault.entries.isNotEmpty
+            ? FloatingActionButton(
+                tooltip: 'Add item',
+                onPressed: vault.busy ? null : () => _act(_chooseNewItem),
+                child: const Icon(Icons.add_rounded),
+              )
+            : null,
+        bottomNavigationBar: vault.unlocked && !_wide
+            ? NavigationBar(
+                selectedIndex: section,
+                onDestinationSelected: _open,
+                destinations: [
+                  for (final (icon, selected, label) in _sections)
+                    NavigationDestination(
+                      icon: _sectionIcon(icon, label),
+                      selectedIcon: _sectionIcon(selected, label),
+                      label: label,
+                      tooltip: '',
+                    ),
+                ],
+              )
+            : null,
+      ),
     ),
   );
-  static const destinations = [
-    NavigationDestination(icon: Icon(Icons.key_outlined), label: 'Vault'),
-    NavigationDestination(icon: Icon(Icons.timer_outlined), label: 'Codes'),
-    NavigationDestination(
-      icon: Icon(Icons.health_and_safety_outlined),
-      label: 'Security',
-    ),
-    NavigationDestination(icon: Icon(Icons.backup_outlined), label: 'Backups'),
-    NavigationDestination(
-      icon: Icon(Icons.settings_outlined),
-      label: 'Settings',
-    ),
+
+  static const _sections = [
+    (Icons.key_outlined, Icons.key_rounded, 'Vault'),
+    (Icons.timer_outlined, Icons.timer_rounded, 'Codes'),
+    (Icons.shield_outlined, Icons.shield_rounded, 'Security'),
+    (Icons.backup_outlined, Icons.backup_rounded, 'Backups'),
+    (Icons.settings_outlined, Icons.settings_rounded, 'Settings'),
   ];
-  Widget _locked() => Container(
-    decoration: BoxDecoration(
-      gradient: RadialGradient(
-        center: const Alignment(0, -0.3),
-        radius: 1.2,
-        colors: [accent.withAlpha(10), ink],
-      ),
-    ),
+
+  Widget _sectionIcon(IconData icon, String label) => Badge(
+    isLabelVisible: label == 'Backups' && _backupOverdue,
+    backgroundColor: warningColor,
+    smallSize: 8,
+    child: Icon(icon),
+  );
+
+  Widget _starting() => SafeArea(
     child: Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 620),
-        child: ListView(
-          padding: const EdgeInsets.all(24),
-          shrinkWrap: true,
-          children: [
-            const Center(child: BreathingShield()),
-            const SizedBox(height: 20),
-            Text(
-              generated != null
-                  ? 'Keep your secure key safe'
-                  : vault.hasVault
-                  ? 'Welcome back.'
-                  : 'Your passwords. Your device.',
-              style: Theme.of(context).textTheme.headlineSmall
-                  ?.copyWith(fontWeight: FontWeight.w600, letterSpacing: 0.3),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 12),
-            if (generated != null) ...[
-              const InfoBox(
-                text: 'This random key unlocks your vault. Save it privately. Losing all enabled unlock methods means losing access. The app cannot reset them.',
-              ),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: surface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: accent.withAlpha(40)),
-                ),
-                child: Text(
-                  generated!.display(),
-                  style: const TextStyle(
-                    fontFamily: 'LocalMono',
-                    fontSize: 17,
-                    letterSpacing: 1,
+      child: startupError == null
+          ? const CircularProgressIndicator()
+          : SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: EmptyState(
+                icon: Icons.error_outline_rounded,
+                title: 'Your vault didn’t open',
+                text: startupError!,
+                actions: [
+                  FilledButton(
+                    onPressed: _initialize,
+                    child: const Text('Try again'),
                   ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                children: [
-                  TextButton.icon(
-                    onPressed: () => _act(
-                      () => _copy(generated!.display(), enrollment: generated),
+                  if (vault.hasVault)
+                    OutlinedButton(
+                      onPressed: () => _act(() => _restore()),
+                      child: const Text('Restore a backup'),
                     ),
-                    icon: const Icon(Icons.copy),
-                    label: const Text('Copy master key'),
-                  ),
-                  TextButton.icon(
-                    onPressed: () => _act(() => _saveKey(generated!)),
-                    icon: const Icon(Icons.save_alt),
-                    label: const Text('Save key file'),
-                  ),
                 ],
               ),
-              VField(
-                controller: confirmInput,
-                label: 'Re-enter the full master key',
-                secret: true,
-                touch: _touch,
-              ),
-              CheckboxListTile(
-                value: acknowledged,
-                onChanged: (v) => setState(() => acknowledged = v ?? false),
-                title: const Text(
-                  'I saved my key privately and understand there is no provider reset.',
-                ),
-                contentPadding: EdgeInsets.zero,
-              ),
-              SwitchListTile(
-                value: enrollPassword,
-                onChanged: (v) => setState(() => enrollPassword = v),
-                title: const Text('Also enable password unlock'),
-                subtitle: const Text(
-                  'An additional unlock method; use a unique passphrase.',
-                ),
-              ),
-              if (enrollPassword)
-                VField(
-                  controller: passwordInput,
-                  label: 'Unlock password (15+ characters)',
-                  secret: true,
-                  touch: _touch,
-                ),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: vault.busy ? null : () => _act(_create),
-                child: const Text('Create encrypted vault'),
-              ),
-              TextButton(onPressed: _lock, child: const Text('Cancel')),
-            ] else if (vault.hasVault) ...[
-              const InfoBox(
-                text: 'Unlock locally. Neither your credentials nor your vault are sent to a server.',
-              ),
-              const SizedBox(height: 20),
-              if (vault.passwordEnabled)
-                SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(value: true, label: Text('Password')),
-                    ButtonSegment(value: false, label: Text('Secure key')),
-                  ],
-                  selected: {passwordMode},
-                  onSelectionChanged: (s) {
-                    keyInput.clear();
-                    passwordInput.clear();
-                    setState(() => passwordMode = s.first);
-                  },
-                ),
-              const SizedBox(height: 16),
-              VField(
-                controller: passwordMode ? passwordInput : keyInput,
-                label: passwordMode ? 'Unlock password' : 'Secure key',
-                secret: true,
-                touch: _touch,
-                onSubmitted: (_) => _act(_unlock),
-              ),
-              if (!passwordMode)
-                TextButton.icon(
-                  onPressed: vault.busy ? null : () => _act(() => _importKey()),
-                  icon: const Icon(Icons.upload_file),
-                  label: const Text('Import master-key .txt file'),
-                ),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: vault.busy ? null : () => _act(_unlock),
-                child: Text(vault.busy ? 'Opening…' : 'Unlock vault'),
-              ),
-              if (biometricReady)
-                TextButton.icon(
-                  onPressed: vault.busy || authenticationPending
-                      ? null
-                      : () => _act(
-                          _biometricUnlock,
-                          failureMessage: 'Fingerprint unlock did not complete. Use your vault password/key, then re-enable fingerprint unlock in Settings.',
-                        ),
-                  icon: const Icon(Icons.fingerprint),
-                  label: const Text('Unlock with biometrics'),
-                ),
-              if (deviceUnlockReady)
-                TextButton.icon(
-                  onPressed: vault.busy || authenticationPending
-                      ? null
-                      : () => _act(
-                          () => _biometricUnlock(deviceLock: true),
-                          failureMessage: 'System unlock did not complete. Use your vault password/key, then re-enable System lock in Settings.',
-                        ),
-                  icon: const Icon(Icons.lock_outline),
-                  label: const Text('Unlock with System lock'),
-                ),
-              const SizedBox(height: 24),
-              TextButton(
-                onPressed: vault.busy ? null : () => _act(() => _restore()),
-                child: const Text('Restore encrypted backup'),
-              ),
-            ] else ...[
-              const InfoBox(
-                text: 'An offline-first vault with no account, no recovery service and no telemetry.',
-              ),
-              const SizedBox(height: 24),
-              FilledButton(
-                onPressed: _enroll,
-                child: const Text('Create a new vault'),
-              ),
-              const SizedBox(height: 8),
-              TextButton(
-                onPressed: () => _act(() => _restore()),
-                child: const Text('Restore encrypted backup'),
-              ),
-            ],
-            if (vault.busy) ...[
-              const SizedBox(height: 16),
-              const LinearProgressIndicator(),
-            ],
-            const SizedBox(height: 24),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: surface,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Text(
-                'Encryption cannot protect an unlocked device from malware. This release needs independent security review before use for high-value secrets.',
-                style: TextStyle(fontSize: 12, color: dimText),
-              ),
             ),
-          ],
+    ),
+  );
+
+  Widget _locked() => DecoratedBox(
+    decoration: BoxDecoration(
+      gradient: RadialGradient(
+        center: const Alignment(0, -0.6),
+        radius: 1.1,
+        colors: const [Color(0xFF1A1E2C), ink],
+      ),
+    ),
+    child: SafeArea(
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: generated == null ? 400 : 520,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(child: BrandMark(size: generated == null ? 72 : 48)),
+                const SizedBox(height: 14),
+                Text(
+                  _appName,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: dimText),
+                ),
+                const SizedBox(height: 20),
+                if (generated != null)
+                  ..._setup()
+                else if (vault.hasVault)
+                  ..._unlockForm()
+                else
+                  ..._welcome(),
+                if (vault.busy) ...[
+                  const SizedBox(height: 16),
+                  const LinearProgressIndicator(),
+                ],
+                const SizedBox(height: 32),
+                const Text(
+                  'This release has not had an independent security review. Avoid it for high-value secrets.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12.5, height: 1.5, color: dimText),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     ),
   );
+
+  List<Widget> _heading(String title, String text) => [
+    Semantics(
+      container: true,
+      header: true,
+      child: Text(
+        title,
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          fontSize: 24,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -0.3,
+        ),
+      ),
+    ),
+    const SizedBox(height: 8),
+    Text(
+      text,
+      textAlign: TextAlign.center,
+      style: const TextStyle(color: dimText, height: 1.5),
+    ),
+    const SizedBox(height: 28),
+  ];
+
+  List<Widget> _welcome() => [
+    ..._heading(
+      'Your passwords. Your device.',
+      kIsWeb
+          ? 'Everything is encrypted and stays in this browser. There is no account, and nobody can reset it for you.'
+          : 'Everything is encrypted and stays on this device. There is no account, and nobody can reset it for you.',
+    ),
+    FilledButton(
+      onPressed: vault.busy ? null : _enroll,
+      child: const Text('Create a new vault'),
+    ),
+    const SizedBox(height: 10),
+    if (cloudAvailable) ...[
+      OutlinedButton(
+        onPressed: vault.busy ? null : () => _act(_restoreFromCloud),
+        child: const Text('Restore from the cloud'),
+      ),
+      const SizedBox(height: 10),
+    ],
+    OutlinedButton(
+      onPressed: vault.busy ? null : () => _act(() => _restore()),
+      child: const Text('Restore a backup'),
+    ),
+  ];
+
+  List<Widget> _unlockForm() => [
+    ..._heading('Welcome back.', 'Unlock your vault on this device.'),
+    if (deviceUnlockReady)
+      FilledButton.icon(
+        onPressed: vault.busy || authenticationPending
+            ? null
+            : () => _act(
+                () => _biometricUnlock(deviceLock: true),
+                failureMessage: 'System lock did not finish. Use your password or secure key, then turn System lock on again in Settings.',
+              ),
+        icon: const Icon(Icons.lock_open_rounded, size: 18),
+        label: const Text('Unlock with System lock'),
+      ),
+    if (biometricReady) ...[
+      if (deviceUnlockReady) const SizedBox(height: 10),
+      FilledButton.icon(
+        onPressed: vault.busy || authenticationPending
+            ? null
+            : () => _act(
+                _biometricUnlock,
+                failureMessage: 'Biometric unlock did not finish. Use your password or secure key, then turn it on again in Settings.',
+              ),
+        icon: const Icon(Icons.fingerprint_rounded, size: 18),
+        label: const Text('Unlock with biometrics'),
+      ),
+    ],
+    if (biometricReady || deviceUnlockReady)
+      const Padding(
+        padding: EdgeInsets.symmetric(vertical: 20),
+        child: Row(
+          children: [
+            Expanded(child: Divider()),
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12),
+              child: Text('or', style: TextStyle(color: dimText)),
+            ),
+            Expanded(child: Divider()),
+          ],
+        ),
+      ),
+    if (vault.passwordEnabled) ...[
+      SegmentedButton<bool>(
+        showSelectedIcon: false,
+        segments: const [
+          ButtonSegment(value: true, label: Text('Password')),
+          ButtonSegment(value: false, label: Text('Secure key')),
+        ],
+        selected: {passwordMode},
+        onSelectionChanged: vault.busy
+            ? null
+            : (value) {
+                keyInput.clear();
+                passwordInput.clear();
+                setState(() {
+                  passwordMode = value.first;
+                  unlockError = null;
+                });
+                _focusUnlock();
+              },
+      ),
+      const SizedBox(height: 16),
+    ],
+    VField(
+      key: ValueKey(passwordMode),
+      controller: passwordMode ? passwordInput : keyInput,
+      focusNode: unlockFocus,
+      label: passwordMode ? 'Unlock password' : 'Secure key',
+      secret: true,
+      revealable: true,
+      touch: _touch,
+      errorText: unlockError,
+      onChanged: (_) {
+        if (unlockError != null) setState(() => unlockError = null);
+      },
+      onSubmitted: (_) => _act(_unlock),
+    ),
+    const SizedBox(height: 14),
+    if (biometricReady || deviceUnlockReady)
+      OutlinedButton(
+        onPressed: vault.busy ? null : () => _act(_unlock),
+        child: Text(vault.busy ? 'Opening…' : 'Unlock vault'),
+      )
+    else
+      FilledButton(
+        onPressed: vault.busy ? null : () => _act(_unlock),
+        child: Text(vault.busy ? 'Opening…' : 'Unlock vault'),
+      ),
+    const SizedBox(height: 6),
+    Wrap(
+      alignment: WrapAlignment.center,
+      children: [
+        if (!passwordMode)
+          TextButton(
+            onPressed: vault.busy ? null : () => _act(_importKey),
+            child: const Text('Use a saved key file'),
+          ),
+        TextButton(
+          onPressed: vault.busy ? null : () => _act(() => _restore()),
+          child: const Text('Restore a backup'),
+        ),
+        if (cloudAvailable)
+          TextButton(
+            onPressed: vault.busy ? null : () => _act(_restoreFromCloud),
+            child: const Text('Restore from the cloud'),
+          ),
+      ],
+    ),
+  ];
+
+  Widget _step(int number, String title, String text, List<Widget> children) =>
+      Card(
+        margin: const EdgeInsets.only(bottom: 14),
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Semantics(
+                container: true,
+                header: true,
+                child: Text(
+                  '$number. $title',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(text, style: const TextStyle(color: dimText, height: 1.5)),
+              const SizedBox(height: 14),
+              ...children,
+            ],
+          ),
+        ),
+      );
+
+  List<Widget> _setup() => [
+    ..._heading(
+      'Keep your secure key safe',
+      'This key always opens your vault. Lose it and every other unlock method, and the vault stays closed for good.',
+    ),
+    _step(
+      1,
+      'Save the key',
+      'Store it somewhere private, away from this device.',
+      [
+        KeyPanel(
+          value: generated!.display(),
+          copy: () =>
+              _act(() => _copy(generated!.display(), enrollment: generated)),
+          save: () => _act(() => _saveKey(generated!)),
+        ),
+      ],
+    ),
+    _step(
+      2,
+      'Check your copy',
+      'This makes sure what you saved really works.',
+      [
+        KeyField(
+          controller: confirmInput,
+          label: 'Re-enter the secure key',
+          touch: _touch,
+          errorText: keyError,
+          onError: (error) => setState(() => keyError = error),
+        ),
+        CheckboxListTile(
+          value: acknowledged,
+          onChanged: (value) => setState(() {
+            acknowledged = value ?? false;
+            savedError = null;
+          }),
+          controlAffinity: ListTileControlAffinity.leading,
+          contentPadding: EdgeInsets.zero,
+          title: const Text(
+            'I saved this key, and I know nobody can reset it.',
+          ),
+          subtitle: savedError == null
+              ? null
+              : Text(savedError!, style: const TextStyle(color: dangerColor)),
+        ),
+      ],
+    ),
+    _step(
+      3,
+      'Add a password',
+      'Optional. Easier to type every day than the key.',
+      [
+        SettingSwitch(
+          title: 'Unlock with a password too',
+          value: enrollPassword,
+          onChanged: (value) => setState(() {
+            enrollPassword = value;
+            passwordInput.clear();
+            confirmPassword.clear();
+            passwordError = repeatError = null;
+          }),
+        ),
+        if (enrollPassword) ...[
+          const SizedBox(height: 8),
+          VField(
+            controller: passwordInput,
+            label: 'Unlock password (15+ characters)',
+            secret: true,
+            revealable: true,
+            touch: _touch,
+            errorText: passwordError,
+            textInputAction: TextInputAction.next,
+            onChanged: (_) {
+              if (passwordError != null) setState(() => passwordError = null);
+            },
+          ),
+          const SizedBox(height: 14),
+          VField(
+            controller: confirmPassword,
+            label: 'Repeat the password',
+            secret: true,
+            revealable: true,
+            touch: _touch,
+            errorText: repeatError,
+            onChanged: (_) {
+              if (repeatError != null) setState(() => repeatError = null);
+            },
+          ),
+        ],
+      ],
+    ),
+    const SizedBox(height: 6),
+    FilledButton(
+      onPressed: vault.busy ? null : () => _act(_create),
+      child: const Text('Create encrypted vault'),
+    ),
+    const SizedBox(height: 6),
+    TextButton(
+      onPressed: vault.busy ? null : _lock,
+      child: const Text('Cancel'),
+    ),
+  ];
+
   Widget _workspace() => Row(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      if (MediaQuery.sizeOf(context).width >= 850)
-        Container(
-          decoration: const BoxDecoration(
-            border: Border(right: BorderSide(color: borderSubtle, width: 1)),
-          ),
-          child: NavigationRail(
-            selectedIndex: section,
-            onDestinationSelected: (s) => setState(() => section = s),
-            labelType: NavigationRailLabelType.all,
-            destinations: destinations
-                .map(
-                  (d) => NavigationRailDestination(
-                    icon: d.icon,
-                    label: Text(d.label),
-                  ),
-                )
-                .toList(),
-          ),
+      if (_wide)
+        NavigationRail(
+          selectedIndex: section,
+          onDestinationSelected: _open,
+          labelType: NavigationRailLabelType.all,
+          minWidth: 92,
+          destinations: [
+            for (final (icon, selected, label) in _sections)
+              NavigationRailDestination(
+                icon: _sectionIcon(icon, label),
+                selectedIcon: _sectionIcon(selected, label),
+                label: Text(label),
+                padding: const EdgeInsets.symmetric(vertical: 4),
+              ),
+          ],
         ),
       Expanded(
         child: Stack(
           children: [
             Positioned.fill(
               child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 200),
-                switchInCurve: Curves.easeOut,
-                switchOutCurve: Curves.easeIn,
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 160),
                 child: KeyedSubtree(
                   key: ValueKey(section),
                   child: switch (section) {
@@ -1702,193 +1973,152 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
             if (vault.busy)
               const Align(
                 alignment: Alignment.topCenter,
-                child: LinearProgressIndicator(),
+                child: LinearProgressIndicator(minHeight: 2),
               ),
           ],
         ),
       ),
     ],
   );
-  Widget _page(String title, List<Widget> children, {String? subtitle}) =>
-      ListView(
-        padding: const EdgeInsets.all(24),
+
+  Widget _page(
+    String title,
+    List<Widget> children, {
+    String? subtitle,
+    List<Widget> actions = const [],
+  }) => LayoutBuilder(
+    builder: (context, constraints) {
+      // The whole width scrolls; only the content is kept to a readable column.
+      final side = ((constraints.maxWidth - 840) / 2).clamp(
+        _compact ? 16.0 : 28.0,
+        double.infinity,
+      );
+      return ListView(
+        padding: EdgeInsets.fromLTRB(side, 20, side, _compact ? 96 : 40),
         children: [
-          Text(
-            title,
-            style: Theme.of(context).textTheme.headlineSmall
-                ?.copyWith(fontWeight: FontWeight.w600, letterSpacing: 0.3),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Semantics(
+                      container: true,
+                      header: true,
+                      child: Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: -0.3,
+                        ),
+                      ),
+                    ),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 4),
+                      Text(subtitle, style: const TextStyle(color: dimText)),
+                    ],
+                  ],
+                ),
+              ),
+              if (!_compact)
+                for (final action in actions) ...[
+                  const SizedBox(width: 10),
+                  action,
+                ],
+            ],
           ),
-          if (subtitle != null) ...[
-            const SizedBox(height: 6),
-            Text(
-              subtitle,
-              style: const TextStyle(color: dimText, fontSize: 13),
-            ),
+          if (_compact && actions.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Wrap(spacing: 10, runSpacing: 10, children: actions),
           ],
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
           ...children,
         ],
       );
+    },
+  );
 
-  Widget _filterChip(int index, String label, IconData icon, int count) {
-    final selected = filter == index;
-    return FilterChip(
-      selected: selected,
-      showCheckmark: false,
-      avatar: Icon(icon, size: 16, color: selected ? accent : dimText),
-      label: Text('$label ($count)'),
-      labelStyle: TextStyle(
-        color: selected ? accent : dimText,
-        fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
-        fontSize: 13,
+  Widget _addLogin() => FilledButton.icon(
+    onPressed: vault.busy ? null : () => _act(() => _edit()),
+    icon: const Icon(Icons.add_rounded, size: 20),
+    label: const Text('Add login'),
+  );
+
+  Widget _addNote() => OutlinedButton.icon(
+    onPressed: vault.busy
+        ? null
+        : () => _act(() => _edit(null, EntryKind.note)),
+    icon: const Icon(Icons.note_add_outlined, size: 18),
+    label: const Text('Add secure note'),
+  );
+
+  /// Phones get one reachable button that asks what to add.
+  Future<void> _chooseNewItem() async {
+    final kind = await showModalBottomSheet<EntryKind>(
+      context: context,
+      builder: (context) => Listener(
+        onPointerDown: (_) => _touch(),
+        child: SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.key_rounded, color: accent),
+                title: const Text('Login'),
+                subtitle: const Text('Username, password, website and 2FA'),
+                onTap: () => Navigator.pop(context, EntryKind.login),
+              ),
+              ListTile(
+                leading: const Icon(Icons.notes_rounded, color: noteColor),
+                title: const Text('Secure note'),
+                subtitle: const Text('Private text and files'),
+                onTap: () => Navigator.pop(context, EntryKind.note),
+              ),
+              const SizedBox(height: 12),
+            ],
+          ),
+        ),
       ),
-      backgroundColor: surface,
-      selectedColor: accentDim,
-      side: BorderSide(color: selected ? accent.withAlpha(90) : borderSubtle),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      onSelected: (_) => setState(() {
-        filter = index;
-        page = 0;
-      }),
     );
+    if (kind != null && mounted && vault.unlocked) await _edit(null, kind);
   }
 
-  Widget _vaultEntryCard(VaultEntry e) {
-    final isNote = e.kind == EntryKind.note;
-    final itemColor = isNote ? noteColor : accent;
-
+  /// One line, so the first items stay on screen even on a small phone.
+  Widget _backupReminder() {
+    final last = vault.preferences.lastBackupAt;
     return Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      clipBehavior: Clip.antiAlias,
-      child: IntrinsicHeight(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
         child: Row(
           children: [
-            Container(width: 4, color: e.favorite ? Colors.amber : itemColor),
+            const Icon(Icons.backup_outlined, size: 20, color: warningColor),
+            const SizedBox(width: 12),
             Expanded(
-              child: ListTile(
-                leading: Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: itemColor.withAlpha(24),
-                    borderRadius: BorderRadius.circular(10),
+              // The button moves below the text when large text needs the room.
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    backupError != null
+                        ? 'Automatic backup failed'
+                        : last == null
+                        ? 'No backup yet'
+                        : 'Last backup ${timeAgo(last, now)}',
                   ),
-                  child: Icon(
-                    isNote ? Icons.notes_outlined : Icons.key_outlined,
-                    color: itemColor,
-                    size: 20,
+                  TextButton(
+                    onPressed: () => _open(3),
+                    child: const Text('Back up'),
                   ),
-                ),
-                title: Text(
-                  e.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 14.5,
-                  ),
-                ),
-                subtitle: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        e.username.isNotEmpty
-                            ? e.username
-                            : (isNote ? 'Secure Note' : 'Login'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12.5, color: dimText),
-                      ),
-                    ),
-                    if (e.totp.isNotEmpty) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: accentDim,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.timer_outlined, size: 11, color: accent),
-                            SizedBox(width: 3),
-                            Text(
-                              '2FA',
-                              style: TextStyle(
-                                fontSize: 10,
-                                color: accent,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                    if (e.attachments.isNotEmpty) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: surface,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.attach_file,
-                              size: 11,
-                              color: dimText,
-                            ),
-                            const SizedBox(width: 2),
-                            Text(
-                              '${e.attachments.length}',
-                              style: const TextStyle(
-                                fontSize: 10,
-                                color: dimText,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (e.favorite)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 4),
-                        child: Icon(
-                          Icons.star_rounded,
-                          color: Colors.amber,
-                          size: 20,
-                        ),
-                      ),
-                    if (!isNote && e.password.isNotEmpty)
-                      IconButton(
-                        tooltip: 'Copy password',
-                        icon: const Icon(Icons.copy_rounded, size: 18),
-                        style: IconButton.styleFrom(foregroundColor: dimText),
-                        onPressed: () => _copy(e.password),
-                      ),
-                    const Icon(
-                      Icons.chevron_right_rounded,
-                      color: dimText,
-                      size: 20,
-                    ),
-                  ],
-                ),
-                onTap: () => _act(() => _details(e)),
+                ],
               ),
+            ),
+            IconButton(
+              tooltip: 'Hide until next unlock',
+              onPressed: () => setState(() => backupReminderHidden = true),
+              icon: const Icon(Icons.close_rounded, size: 18),
             ),
           ],
         ),
@@ -1896,10 +2126,37 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     );
   }
 
+  Widget _filterChip(int index, String label) => ChoiceChip(
+    selected: filter == index,
+    showCheckmark: false,
+    label: Text(label),
+    labelStyle: TextStyle(
+      fontFamily: 'LocalSans',
+      fontSize: 13,
+      color: filter == index ? accent : dimText,
+      fontWeight: filter == index ? FontWeight.w600 : FontWeight.w400,
+    ),
+    onSelected: (_) => setState(() {
+      filter = index;
+      page = 0;
+    }),
+  );
+
   Widget _vaultPage() {
-    final query = search.text.toLowerCase();
+    final all = vault.entries;
+    if (all.isEmpty) {
+      return _page('Your vault', [
+        EmptyState(
+          icon: Icons.lock_open_rounded,
+          title: 'Your vault is empty',
+          text: 'Add a login or a private note. Everything you save is encrypted on this device.',
+          actions: [_addLogin(), _addNote()],
+        ),
+      ]);
+    }
+    final query = search.text.trim().toLowerCase();
     final entries =
-        vault.entries
+        all
             .where(
               (e) =>
                   (filter != 1 || e.kind == EntryKind.login) &&
@@ -1919,211 +2176,124 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     final size = vault.preferences.pageSize,
         pages = (entries.length / size).ceil().clamp(1, 2000);
     page = page.clamp(0, pages - 1);
-
-    final totalCount = vault.entries.length;
-    final loginCount = vault.entries
-        .where((e) => e.kind == EntryKind.login)
-        .length;
-    final noteCount = vault.entries
-        .where((e) => e.kind == EntryKind.note)
-        .length;
-    final favCount = vault.entries.where((e) => e.favorite).length;
+    final narrowed = query.isNotEmpty || filter != 0;
+    final visible = entries.skip(page * size).take(size).toList();
 
     return _page(
       'Your vault',
       [
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            SizedBox(
-              width: MediaQuery.sizeOf(context).width < 500 ? 240 : 360,
-              child: TextField(
-                controller: search,
-                decoration: InputDecoration(
-                  labelText: 'Search items',
-                  prefixIcon: const Icon(
-                    Icons.search_rounded,
-                    size: 20,
-                    color: dimText,
-                  ),
-                  suffixIcon: search.text.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(
-                            Icons.clear_rounded,
-                            size: 18,
-                            color: dimText,
-                          ),
-                          tooltip: 'Clear search',
-                          onPressed: () {
-                            search.clear();
-                            _touch();
-                            setState(() => page = 0);
-                          },
-                        )
-                      : null,
-                ),
-                autocorrect: false,
-                enableSuggestions: false,
-                onChanged: (_) {
-                  _touch();
-                  setState(() => page = 0);
-                },
-              ),
+        if (_backupOverdue && !backupReminderHidden) _backupReminder(),
+        TextField(
+          controller: search,
+          focusNode: searchFocus,
+          textInputAction: TextInputAction.search,
+          decoration: InputDecoration(
+            labelText: 'Search',
+            floatingLabelBehavior: FloatingLabelBehavior.never,
+            prefixIcon: const Icon(
+              Icons.search_rounded,
+              size: 20,
+              color: dimText,
             ),
-            FilledButton.icon(
-              onPressed: vault.busy ? null : () => _act(() => _edit()),
-              icon: const Icon(Icons.add_rounded),
-              label: const Text('Add login'),
-            ),
-            OutlinedButton.icon(
-              onPressed: vault.busy
-                  ? null
-                  : () => _act(() => _edit(null, EntryKind.note)),
-              icon: const Icon(Icons.note_add_outlined),
-              label: const Text('Add secure note'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Wrap(
-          spacing: 8,
-          children: [
-            _filterChip(0, 'All', Icons.apps_rounded, totalCount),
-            _filterChip(1, 'Logins', Icons.key_outlined, loginCount),
-            _filterChip(2, 'Notes', Icons.notes_outlined, noteCount),
-            _filterChip(3, 'Favorites', Icons.star_rounded, favCount),
-          ],
-        ),
-        const SizedBox(height: 16),
-        if (entries.isEmpty)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
-            decoration: BoxDecoration(
-              color: panel,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: borderSubtle),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: const BoxDecoration(
-                    color: surface,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    vault.entries.isEmpty
-                        ? Icons.lock_open_rounded
-                        : Icons.search_off_rounded,
-                    size: 36,
-                    color: accent,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  vault.entries.isEmpty
-                      ? 'Your vault is empty'
-                      : 'No matching items found',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 16,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  vault.entries.isEmpty
-                      ? 'Add your first login credentials or secure note to get started.'
-                      : 'Try adjusting your search terms or clearing the selected filter.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: dimText, fontSize: 13),
-                ),
-                const SizedBox(height: 16),
-                if (vault.entries.isEmpty)
-                  FilledButton.icon(
-                    onPressed: vault.busy ? null : () => _act(() => _edit()),
-                    icon: const Icon(Icons.add_rounded),
-                    label: const Text('Add your first item'),
-                  )
-                else
-                  OutlinedButton.icon(
+            suffixIcon: search.text.isEmpty
+                ? null
+                : IconButton(
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    tooltip: 'Clear search',
                     onPressed: () {
                       search.clear();
-                      setState(() {
-                        filter = 0;
-                        page = 0;
-                      });
+                      _touch();
+                      setState(() => page = 0);
                     },
-                    icon: const Icon(Icons.filter_alt_off_rounded, size: 18),
-                    label: const Text('Clear search & filters'),
                   ),
-              ],
-            ),
+          ),
+          autocorrect: false,
+          enableSuggestions: false,
+          onChanged: (_) {
+            _touch();
+            setState(() => page = 0);
+          },
+        ),
+        const SizedBox(height: 12),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            spacing: 8,
+            children: [
+              _filterChip(0, 'All'),
+              _filterChip(1, 'Logins'),
+              _filterChip(2, 'Notes'),
+              _filterChip(3, 'Favorites'),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (entries.isEmpty)
+          EmptyState(
+            icon: Icons.search_off_rounded,
+            title: 'Nothing matches',
+            text: query.isEmpty
+                ? 'No items in this group yet.'
+                : 'Try a different word, or search all items.',
+            actions: [
+              OutlinedButton(
+                onPressed: () {
+                  search.clear();
+                  setState(() {
+                    filter = 0;
+                    page = 0;
+                  });
+                },
+                child: const Text('Show all items'),
+              ),
+            ],
           )
         else
-          ...entries
-              .skip(page * size)
-              .take(size)
-              .map((e) => _vaultEntryCard(e)),
-        if (entries.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          Center(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              decoration: BoxDecoration(
-                color: panel,
-                borderRadius: BorderRadius.circular(30),
-                border: Border.all(color: borderSubtle),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    tooltip: 'Previous page',
-                    iconSize: 20,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(
-                      minWidth: 34,
-                      minHeight: 34,
-                    ),
-                    onPressed: page > 0 ? () => setState(() => page--) : null,
-                    icon: const Icon(Icons.chevron_left_rounded),
-                  ),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(
-                      'Page ${page + 1} / $pages • ${entries.length} items',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton(
-                    tooltip: 'Next page',
-                    iconSize: 20,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(
-                      minWidth: 34,
-                      minHeight: 34,
-                    ),
-                    onPressed: page + 1 < pages
-                        ? () => setState(() => page++)
-                        : null,
-                    icon: const Icon(Icons.chevron_right_rounded),
+          Card(
+            child: Column(
+              children: [
+                for (final (index, entry) in visible.indexed) ...[
+                  if (index > 0) const Divider(indent: 68),
+                  EntryRow(
+                    entry: entry,
+                    onTap: () => _act(() => _details(entry)),
+                    onCopy: () => _act(() => _copy(entry.password)),
                   ),
                 ],
-              ),
+              ],
             ),
+          ),
+        if (pages > 1) ...[
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              IconButton(
+                tooltip: 'Previous page',
+                onPressed: page > 0 ? () => setState(() => page--) : null,
+                icon: const Icon(Icons.chevron_left_rounded),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                'Page ${page + 1} of $pages',
+                style: const TextStyle(color: dimText),
+              ),
+              const SizedBox(width: 8),
+              IconButton(
+                tooltip: 'Next page',
+                onPressed: page + 1 < pages
+                    ? () => setState(() => page++)
+                    : null,
+                icon: const Icon(Icons.chevron_right_rounded),
+              ),
+            ],
           ),
         ],
       ],
-      subtitle:
-          '${vault.entries.length} ${vault.entries.length == 1 ? 'item' : 'items'} saved in encrypted storage',
+      subtitle: narrowed
+          ? '${entries.length} of ${plural(all.length, 'item')}'
+          : plural(all.length, 'item'),
+      actions: _compact ? const [] : [_addNote(), _addLogin()],
     );
   }
 
@@ -2159,833 +2329,701 @@ class _VaultHomeState extends State<VaultHome> with WidgetsBindingObserver {
     }
     final count = await vault.importEntries(entries);
     _message(
-      'Imported $count authenticator accounts. Existing matching codes were kept.',
+      count == 0
+          ? 'Those codes are already in your vault.'
+          : 'Added ${plural(count, 'code')}.',
+      kind: ToastKind.success,
     );
   }
 
   Widget _codesPage() {
-    final totpEntries = vault.entries.where((e) => e.totp.isNotEmpty).toList();
+    final codes = vault.entries.where((e) => e.totp.isNotEmpty).toList()
+      ..sort(
+        (a, b) => '${a.title}\n${a.username}'.toLowerCase().compareTo(
+          '${b.title}\n${b.username}'.toLowerCase(),
+        ),
+      );
+    final import = FilledButton.icon(
+      onPressed: vault.busy ? null : () => _act(_importAuthenticators),
+      icon: Icon(
+        integrations.isAndroid
+            ? Icons.qr_code_scanner_rounded
+            : Icons.add_link_rounded,
+        size: 18,
+      ),
+      label: const Text('Import codes'),
+    );
+    if (codes.isEmpty) {
+      return _page('Authenticator codes', [
+        EmptyState(
+          icon: Icons.timer_outlined,
+          title: 'No codes yet',
+          text: 'Import them from Google Authenticator, or add a setup key in the 2FA tab of a login.',
+          actions: [import],
+        ),
+      ]);
+    }
     return _page(
       'Authenticator codes',
       [
-        const InfoBox(
-          text: 'Codes are generated offline using each account’s configured period. Your device clock must be correct. Saving TOTP beside its password reduces separation between authentication factors.',
-        ),
-        const SizedBox(height: 16),
-        FilledButton.icon(
-          onPressed: vault.busy ? null : () => _act(_importAuthenticators),
-          icon: const Icon(Icons.qr_code_scanner),
-          label: const Text('Import from Google Authenticator'),
-        ),
-        const SizedBox(height: 16),
-        if (totpEntries.isEmpty)
-          Container(
-            padding: const EdgeInsets.all(32),
-            decoration: BoxDecoration(
-              color: panel,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: borderSubtle),
-            ),
-            child: Column(
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final columns = constraints.maxWidth >= 620 ? 2 : 1;
+            final width = (constraints.maxWidth - 12 * (columns - 1)) / columns;
+            return Wrap(
+              spacing: 12,
+              runSpacing: 12,
               children: [
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: const BoxDecoration(
-                    color: surface,
-                    shape: BoxShape.circle,
+                for (final entry in codes)
+                  SizedBox(
+                    key: ValueKey(entry.id),
+                    width: width,
+                    child: OtpCard(
+                      entry: entry,
+                      copy: (code) => _act(() => _copy(code)),
+                    ),
                   ),
-                  child: const Icon(
-                    Icons.timer_off_outlined,
-                    size: 36,
-                    color: dimText,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const Text(
-                  'No authenticator codes yet',
-                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Import your Google Authenticator accounts above, or scan a QR in an item’s 2FA tab.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: dimText, fontSize: 13),
-                ),
               ],
-            ),
-          )
-        else
-          ...totpEntries.map((e) => OtpCard(entry: e, copy: _copy)),
+            );
+          },
+        ),
+        const SizedBox(height: 20),
+        const InfoBox(
+          text: 'Codes depend on this device’s clock being right. Keeping them next to the password is convenient, but it puts both factors in one place.',
+        ),
       ],
-      subtitle:
-          '${totpEntries.length} ${totpEntries.length == 1 ? 'code' : 'codes'} active',
+      subtitle: plural(codes.length, 'code'),
+      actions: [import],
     );
   }
 
   Widget _securityPage() {
-    final h = HealthReport(vault.entries);
-    final totalLogins = vault.entries
-        .where((e) => e.kind == EntryKind.login)
+    final health = HealthReport(vault.entries);
+    final logins = vault.entries
+        .where((e) => e.kind == EntryKind.login && e.password.isNotEmpty)
         .length;
-    final totalIssues = h.short.length + h.reused.length + h.wordOnly.length;
-    final isHealthy = totalIssues == 0 && totalLogins > 0;
-
-    Widget group({
-      required String title,
-      required List<VaultEntry> entries,
-      required IconData icon,
-      required Color color,
-      required String emptyMessage,
-    }) => SectionCard(
-      title: title,
-      icon: icon,
-      accentColor: color,
-      children: [
-        if (entries.isEmpty)
-          Row(
-            children: [
-              const Icon(
-                Icons.check_circle_outline_rounded,
-                color: successColor,
-                size: 20,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  emptyMessage,
-                  style: const TextStyle(color: successColor, fontSize: 13),
-                ),
-              ),
-            ],
-          )
-        else
-          ...entries.map(
-            (e) => Card(
-              margin: const EdgeInsets.only(bottom: 8),
-              color: surface,
-              child: ListTile(
-                dense: true,
-                leading: Icon(
-                  Icons.warning_amber_rounded,
-                  color: color,
-                  size: 20,
-                ),
-                title: Text(
-                  e.title,
-                  style: const TextStyle(fontWeight: FontWeight.w500),
-                ),
-                subtitle: Text(
-                  e.username.isNotEmpty ? e.username : 'No username',
-                  style: const TextStyle(color: dimText, fontSize: 12),
-                ),
-                trailing: const Icon(
-                  Icons.edit_outlined,
-                  size: 18,
-                  color: dimText,
-                ),
-                onTap: () => _act(() => _edit(e)),
-              ),
-            ),
-          ),
-      ],
-    );
-
-    final backupStatusText =
-        backupError ??
-        (lastAutomaticBackup != null
-            ? 'Automatic encrypted copy saved this session.'
-            : vault.preferences.lastBackupAt == null
-            ? 'No manual export recorded. Export and verify a backup.'
-            : 'Last manual export: ${vault.preferences.lastBackupAt!.toLocal()}');
-    final isBackupOverdue =
-        vault.preferences.lastBackupAt == null ||
-        now.difference(vault.preferences.lastBackupAt!).inDays >=
-            vault.preferences.backupReminderDays;
+    final checks = [
+      (
+        health.reused,
+        'Reused passwords',
+        'If one site leaks it, the others are open too.',
+        'No reused passwords',
+      ),
+      (
+        health.short,
+        'Short passwords',
+        'Under $shortPasswordLength characters. Generate a longer one.',
+        'No short passwords',
+      ),
+      (
+        health.wordOnly,
+        'Letters-only passwords',
+        'Add numbers or symbols, or generate a new one.',
+        'No letters-only passwords',
+      ),
+    ];
+    final found = checks.where((check) => check.$1.isNotEmpty).toList();
+    final passed = checks.where((check) => check.$1.isEmpty).toList();
+    final affected = {
+      for (final check in found)
+        for (final entry in check.$1) entry.id,
+    }.length;
 
     return _page(
-      'Security overview',
+      'Security',
       [
-        Container(
-          margin: const EdgeInsets.only(bottom: 16),
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: panel,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: isHealthy
-                  ? successColor.withAlpha(60)
-                  : (totalIssues > 0
-                        ? warningColor.withAlpha(60)
-                        : borderSubtle),
-            ),
-          ),
-          child: Row(
+        for (final (entries, title, description, _) in found)
+          SectionCard(
+            title: '$title (${entries.length})',
+            icon: Icons.warning_amber_rounded,
+            iconColor: warningColor,
+            description: description,
             children: [
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color:
-                      (isHealthy
-                              ? successColor
-                              : (totalIssues > 0 ? warningColor : accent))
-                          .withAlpha(25),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  isHealthy
-                      ? Icons.verified_user_rounded
-                      : (totalIssues > 0
-                            ? Icons.security_update_warning_rounded
-                            : Icons.shield_outlined),
-                  size: 32,
-                  color: isHealthy
-                      ? successColor
-                      : (totalIssues > 0 ? warningColor : accent),
-                ),
-              ),
-              const SizedBox(width: 18),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      isHealthy
-                          ? 'All logins meet security checks'
-                          : totalLogins == 0
-                          ? 'No logins evaluated'
-                          : '$totalIssues security ${totalIssues == 1 ? 'alert' : 'alerts'} detected',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 16,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '$totalLogins total accounts • ${h.short.length} short • ${h.reused.length} reused • ${h.wordOnly.length} letters-only',
-                      style: const TextStyle(color: dimText, fontSize: 13),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        const InfoBox(
-          text: 'These checks run entirely on this device. They are limited heuristics, not a breach check or a guarantee of password strength. Use a unique, long password for each account.',
-        ),
-        const SizedBox(height: 16),
-        group(
-          title: 'Short passwords (${h.short.length})',
-          entries: h.short,
-          icon: Icons.lock_clock,
-          color: dangerColor,
-          emptyMessage: 'No short passwords found (all >= 16 chars).',
-        ),
-        group(
-          title: 'Reused passwords (${h.reused.length})',
-          entries: h.reused,
-          icon: Icons.repeat_rounded,
-          color: warningColor,
-          emptyMessage: 'No reused passwords found.',
-        ),
-        group(
-          title: 'Letters-only passwords (${h.wordOnly.length})',
-          entries: h.wordOnly,
-          icon: Icons.text_fields_rounded,
-          color: warningColor,
-          emptyMessage: 'No letters-only passwords found.',
-        ),
-        SectionCard(
-          title: 'Backup status',
-          icon: Icons.backup_rounded,
-          accentColor: isBackupOverdue ? warningColor : successColor,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  isBackupOverdue
-                      ? Icons.warning_amber_rounded
-                      : Icons.check_circle_outline_rounded,
-                  color: isBackupOverdue ? warningColor : successColor,
-                  size: 20,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    backupStatusText,
-                    style: TextStyle(
-                      color: isBackupOverdue ? warningColor : null,
-                      fontSize: 13,
-                    ),
+              for (final (index, entry) in entries.indexed) ...[
+                if (index > 0) const Divider(),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: EntryAvatar(entry: entry, size: 36),
+                  title: Text(
+                    entry.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
+                  subtitle: Text(
+                    entry.username.isEmpty ? 'No username' : entry.username,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: const Icon(
+                    Icons.edit_outlined,
+                    size: 18,
+                    color: dimText,
+                  ),
+                  onTap: () => _act(() => _edit(entry)),
                 ),
               ],
-            ),
-            if (isBackupOverdue) ...[
-              const SizedBox(height: 10),
-              const Text(
-                'Backup reminder: export an independent copy and verify it.',
-                style: TextStyle(fontSize: 12, color: dimText),
-              ),
             ],
+          ),
+        if (passed.isNotEmpty)
+          SectionCard(
+            title: 'Looking good',
+            icon: Icons.verified_user_outlined,
+            iconColor: successColor,
+            children: [
+              for (final (index, check) in passed.indexed) ...[
+                if (index > 0) const SizedBox(height: 10),
+                InfoBox(
+                  icon: Icons.check_rounded,
+                  color: successColor,
+                  text: check.$4,
+                ),
+              ],
+            ],
+          ),
+        SectionCard(
+          title: 'Backup',
+          icon: _backupOverdue
+              ? Icons.warning_amber_rounded
+              : Icons.backup_outlined,
+          iconColor: _backupOverdue ? warningColor : successColor,
+          description: _backupSummary,
+          children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton(
+                onPressed: () => _open(3),
+                child: const Text('Open backups'),
+              ),
+            ),
           ],
         ),
+        const InfoBox(
+          text: 'These checks run on this device. They can’t tell whether a password has leaked.',
+        ),
       ],
-      subtitle:
-          'Offline heuristic checks for password health and backup freshness',
+      subtitle: logins == 0
+          ? 'No passwords to check yet'
+          : affected == 0
+          ? 'No problems in ${plural(logins, 'password')}'
+          : '${plural(affected, 'login needs', 'logins need')} attention',
     );
   }
 
-  Widget _backupPage() => _page('Backups & transfers', [
-    SectionCard(
-      title: 'Encrypted backups',
-      icon: Icons.shield_outlined,
-      accentColor: accent,
-      children: [
-        const InfoBox(
-          text: 'A backup is the .svlt file containing your encrypted entries. A master-key .txt file alone has no passwords to restore.',
-        ),
-        const SizedBox(height: 16),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
+  Widget _backupPage() {
+    final prefs = vault.preferences, cloudCode = _cloudCode;
+    return _page(
+      'Backups',
+      [
+        SectionCard(
+          title: 'Encrypted backup',
+          icon: Icons.shield_outlined,
+          description: 'One .svlt file with everything in your vault. Keep it on another device, away from your secure key.',
           children: [
-            FilledButton.icon(
-              onPressed: () => _act(_exportBackup),
-              icon: const Icon(Icons.download_rounded),
-              label: const Text('Export backup'),
+            InfoBox(
+              icon: _backupOverdue
+                  ? Icons.warning_amber_rounded
+                  : Icons.schedule_rounded,
+              color: _backupOverdue ? warningColor : dimText,
+              text: _backupSummary,
             ),
-            OutlinedButton.icon(
-              onPressed: () => _act(() => _restore(verifyOnly: true)),
-              icon: const Icon(Icons.verified_outlined),
-              label: const Text('Verify backup'),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                FilledButton.icon(
+                  onPressed: () => _act(_exportBackup),
+                  icon: const Icon(Icons.download_rounded, size: 18),
+                  label: const Text('Export backup'),
+                ),
+                OutlinedButton(
+                  onPressed: () => _act(() => _restore(verifyOnly: true)),
+                  child: const Text('Test a backup'),
+                ),
+                OutlinedButton(
+                  onPressed: () => _act(() => _restore()),
+                  child: const Text('Restore a backup'),
+                ),
+              ],
             ),
-            OutlinedButton.icon(
-              onPressed: () => _act(() => _restore()),
-              icon: const Icon(Icons.restore_page_outlined),
-              label: const Text('Restore backup'),
+            const SizedBox(height: 20),
+            DropdownButtonFormField<int>(
+              isExpanded: true,
+              initialValue: prefs.backupReminderDays,
+              decoration: const InputDecoration(
+                labelText: 'Remind me to export',
+              ),
+              items: [1, 3, 7, 14, 30]
+                  .map(
+                    (n) => DropdownMenuItem(
+                      value: n,
+                      child: Text(n == 1 ? 'Every day' : 'Every $n days'),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (v) => _act(
+                () => vault.updatePreferences(
+                  vault.preferences.copyWith(backupReminderDays: v),
+                ),
+              ),
             ),
           ],
         ),
-      ],
-    ),
-    SectionCard(
-      title: 'Automatic encrypted copies',
-      icon: Icons.auto_mode_rounded,
-      accentColor: successColor,
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: surface,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: vault.preferences.backupEnabled
-                  ? successColor.withAlpha(50)
-                  : borderSubtle,
-            ),
-          ),
-          child: Row(
+        if (cloudAvailable || cloudCode != null)
+          SectionCard(
+            title: 'Cloud backup',
+            icon: Icons.cloud_outlined,
+            description: 'Saves an encrypted copy to your own Cloudflare storage after every change. Older copies are cleared automatically, and none stay on this device.',
             children: [
-              Icon(
-                vault.preferences.backupEnabled
-                    ? Icons.check_circle_rounded
-                    : Icons.pause_circle_outline_rounded,
-                color: vault.preferences.backupEnabled ? successColor : dimText,
-                size: 20,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  vault.preferences.backupEnabled
-                      ? 'Automatic backups enabled • retains the latest 7 encrypted copies for this vault.'
-                      : 'Automatic backups disabled. Select a private folder to enable.',
-                  style: const TextStyle(fontSize: 13),
+              if (cloudCode != null) ...[
+                InfoBox(
+                  icon: backupError == null
+                      ? Icons.check_circle_outline_rounded
+                      : Icons.cloud_off_outlined,
+                  color: backupError == null ? successColor : warningColor,
+                  text: backupError ?? 'Cloud backup is on.',
                 ),
+                const SizedBox(height: 16),
+              ],
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: cloudCode == null
+                    ? [
+                        FilledButton(
+                          onPressed: () => _act(_turnOnCloud),
+                          child: const Text('Turn on'),
+                        ),
+                      ]
+                    : [
+                        OutlinedButton(
+                          onPressed: () =>
+                              _act(() => _seeCloudCopies(cloudCode)),
+                          child: const Text('See copies'),
+                        ),
+                        OutlinedButton(
+                          onPressed: () => _act(() => _trimCloud(cloudCode)),
+                          child: const Text('Delete older copies'),
+                        ),
+                        TextButton(
+                          onPressed: () => _act(
+                            () => vault.updatePreferences(
+                              vault.preferences.copyWith(
+                                backupEnabled: false,
+                                backupDirectory: '',
+                              ),
+                            ),
+                          ),
+                          child: const Text('Turn off'),
+                        ),
+                      ],
               ),
             ],
           ),
-        ),
-        if (backupError != null) ...[
-          const SizedBox(height: 10),
-          Text(
-            backupError!,
-            style: const TextStyle(color: warningColor, fontSize: 13),
+        if (cloudCode == null)
+          SectionCard(
+            title: 'Automatic copies',
+            icon: Icons.autorenew_rounded,
+            description: 'Saves an encrypted copy whenever the vault changes and clears older ones.',
+            children: [
+              if (prefs.backupEnabled) ...[
+                InfoBox(
+                  icon: backupError == null
+                      ? Icons.check_circle_outline_rounded
+                      : Icons.error_outline_rounded,
+                  color: backupError == null ? successColor : dangerColor,
+                  text: backupError ?? 'Automatic copies are on.',
+                ),
+                if (prefs.backupDirectory == 'browser-storage') ...[
+                  const SizedBox(height: 10),
+                  const InfoBox(
+                    text: 'These copies are in this browser. Clearing site data removes them too, so export a backup as well.',
+                  ),
+                ],
+                const SizedBox(height: 16),
+              ],
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => _act(_chooseAutomaticBackup),
+                    icon: const Icon(Icons.folder_outlined, size: 18),
+                    label: Text(
+                      prefs.backupEnabled ? 'Change folder' : 'Choose a folder',
+                    ),
+                  ),
+                  if (prefs.backupDirectory == 'browser-storage')
+                    OutlinedButton(
+                      onPressed: () => _act(_localBackupCopies),
+                      child: const Text('See copies'),
+                    ),
+                  if (prefs.backupEnabled)
+                    TextButton(
+                      onPressed: () => _act(
+                        () => vault.updatePreferences(
+                          vault.preferences.copyWith(backupEnabled: false),
+                        ),
+                      ),
+                      child: const Text('Turn off'),
+                    ),
+                ],
+              ),
+            ],
           ),
-        ],
-        if (vault.preferences.backupDirectory == 'browser-storage') ...[
-          const SizedBox(height: 10),
-          const InfoBox(
-            text: 'Browser copies share the same storage failure risk as the main database. Export independent backups periodically.',
-          ),
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
-            onPressed: () => _act(_localBackupCopies),
-            icon: const Icon(Icons.folder_open_rounded, size: 18),
-            label: const Text('Review browser backup copies'),
-          ),
-        ],
-        const SizedBox(height: 14),
-        Wrap(
-          spacing: 10,
-          children: [
-            OutlinedButton.icon(
-              onPressed: () => _act(_chooseAutomaticBackup),
-              icon: const Icon(Icons.folder_rounded, size: 18),
-              label: const Text('Choose backup folder'),
-            ),
-            if (vault.preferences.backupEnabled)
-              TextButton(
-                onPressed: () => _act(
-                  () => vault.updatePreferences(
-                    vault.preferences.copyWith(backupEnabled: false),
+        if (storageProtected != null)
+          SectionCard(
+            title: 'Browser storage',
+            icon: Icons.storage_rounded,
+            description: storageProtected!
+                ? 'This browser won’t clear your vault to free up space. Clearing site data yourself still removes it.'
+                : 'This browser may clear your vault when space runs low or after a long break. Protect it, and keep an exported backup.',
+            children: [
+              if (storageProtected!)
+                const InfoBox(
+                  icon: Icons.check_circle_outline_rounded,
+                  color: successColor,
+                  text: 'Storage is protected.',
+                )
+              else
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton(
+                    onPressed: () => _act(() async {
+                      await _protectStorage();
+                      _message(
+                        storageProtected == true ? 'Storage is protected.' : 'The browser declined. Installing this site as an app or bookmarking it can help.',
+                        kind: storageProtected == true
+                            ? ToastKind.success
+                            : ToastKind.info,
+                      );
+                    }),
+                    child: const Text('Protect storage'),
                   ),
                 ),
-                child: const Text('Disable automatic copies'),
+            ],
+          ),
+        if (nearby.available)
+          SectionCard(
+            title: 'Send to a nearby device',
+            icon: Icons.sync_alt_rounded,
+            description: 'Copy items straight to another device running Spar Vault. Both must be unlocked and on the same Wi-Fi or hotspot. Start with Receive on the other device.',
+            children: [
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => _act(_sendNearby),
+                    icon: const Icon(Icons.send_rounded, size: 18),
+                    label: const Text('Send'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => _act(_receiveNearby),
+                    icon: const Icon(Icons.wifi_tethering_rounded, size: 18),
+                    label: const Text('Receive'),
+                  ),
+                ],
               ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        DropdownButtonFormField<int>(
-          initialValue: vault.preferences.backupReminderDays,
-          decoration: const InputDecoration(
-            labelText: 'Independent backup reminder',
-            prefixIcon: Icon(
-              Icons.notifications_active_outlined,
-              size: 20,
-              color: dimText,
-            ),
+            ],
           ),
-          items: [1, 3, 7, 14, 30]
-              .map(
-                (n) => DropdownMenuItem(value: n, child: Text('Every $n days')),
-              )
-              .toList(),
-          onChanged: (v) => _act(
-            () => vault.updatePreferences(
-              vault.preferences.copyWith(backupReminderDays: v),
-            ),
-          ),
-        ),
       ],
-    ),
-    SectionCard(
-      title: 'Nearby device transfer',
-      icon: Icons.sync_alt_rounded,
-      accentColor: noteColor,
-      children: [
-        InfoBox(
-          text: nearby.available
-              ? 'Send selected items or all items directly to another device running Spar Vault. Both devices must be unlocked and on the same Wi-Fi or hotspot. Open Receive on the other device, then choose it from Send.'
-              : 'Nearby transfer requires the native app. Use Export and Restore encrypted backup in the browser.',
-        ),
-        if (nearby.available) ...[
+      subtitle: cloudCode == null
+          ? 'Your vault exists only here until you back it up'
+          : 'Encrypted copies are kept in your cloud storage',
+    );
+  }
+
+  Widget _settingsPage() {
+    final prefs = vault.preferences;
+    return _page('Settings', [
+      SectionCard(
+        title: 'Locking and layout',
+        icon: Icons.tune_rounded,
+        children: [
+          SettingSwitch(
+            title: kIsWeb
+                ? 'Lock when I leave this tab'
+                : 'Lock as soon as I leave the app',
+            subtitle: 'When off, the vault stays open until the idle limit.',
+            value: prefs.lockOnBackground,
+            onChanged: (v) => _act(
+              () => vault.updatePreferences(
+                vault.preferences.copyWith(lockOnBackground: v),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          DropdownButtonFormField<int>(
+            isExpanded: true,
+            key: ValueKey('idle-${prefs.idleMinutes}'),
+            initialValue: prefs.idleMinutes,
+            decoration: const InputDecoration(labelText: 'Lock when idle for'),
+            items: [1, 2, 5, 10, 15, 30]
+                .map(
+                  (n) => DropdownMenuItem(
+                    value: n,
+                    child: Text(plural(n, 'minute')),
+                  ),
+                )
+                .toList(),
+            onChanged: (v) => _act(() async {
+              await vault.updatePreferences(
+                vault.preferences.copyWith(idleMinutes: v),
+              );
+              _touch();
+            }),
+          ),
           const SizedBox(height: 16),
+          DropdownButtonFormField<int>(
+            isExpanded: true,
+            initialValue: prefs.pageSize,
+            decoration: const InputDecoration(labelText: 'Items per page'),
+            items: [10, 20, 50]
+                .map((n) => DropdownMenuItem(value: n, child: Text('$n')))
+                .toList(),
+            onChanged: (v) => _act(
+              () => vault.updatePreferences(
+                vault.preferences.copyWith(pageSize: v),
+              ),
+            ),
+          ),
+        ],
+      ),
+      SectionCard(
+        title: 'Ways to unlock',
+        icon: Icons.lock_open_rounded,
+        children: [
+          SettingRow(
+            icon: Icons.key_rounded,
+            title: 'Secure key',
+            description: 'Always works. Nobody can reset it for you.',
+            active: true,
+            actions: [
+              OutlinedButton(
+                onPressed: () => _act(_rotate),
+                child: const Text('Replace key'),
+              ),
+            ],
+          ),
+          const Divider(),
+          SettingRow(
+            icon: Icons.password_rounded,
+            title: 'Password',
+            description: 'At least 15 characters.',
+            active: vault.passwordEnabled,
+            actions: [
+              OutlinedButton(
+                onPressed: () => _act(_passwordSettings),
+                child: Text(
+                  vault.passwordEnabled ? 'Change password' : 'Set a password',
+                ),
+              ),
+              if (vault.passwordEnabled)
+                TextButton(
+                  onPressed: () => _act(_removePassword),
+                  child: const Text('Turn off'),
+                ),
+            ],
+          ),
+          if (integrations.isAndroid) ...[
+            const Divider(),
+            SettingRow(
+              icon: Icons.fingerprint_rounded,
+              title: 'Fingerprint or face',
+              description: deviceSecurity.explanation(false),
+              active: biometricReady,
+              actions: [
+                OutlinedButton(
+                  onPressed: authenticationPending
+                      ? null
+                      : () => _act(_enableBiometrics),
+                  child: Text(
+                    biometricReady ? 'Set up again' : 'Enable biometric unlock',
+                  ),
+                ),
+                if (biometricReady)
+                  TextButton(
+                    onPressed: authenticationPending
+                        ? null
+                        : () => _act(() async {
+                            await integrations.clearBiometric();
+                            await _refreshDeviceSecurity();
+                          }),
+                    child: const Text('Remove biometric unlock'),
+                  ),
+              ],
+            ),
+          ],
+          if (integrations.isAndroid || integrations.isDesktop) ...[
+            const Divider(),
+            SettingRow(
+              icon: Icons.phonelink_lock_rounded,
+              title: 'System lock',
+              description: deviceSecurity.explanation(true),
+              active: deviceUnlockReady,
+              actions: [
+                OutlinedButton(
+                  onPressed: authenticationPending
+                      ? null
+                      : () => _act(() => _enableBiometrics(deviceLock: true)),
+                  child: Text(
+                    deviceUnlockReady ? 'Set up again' : 'Enable System lock',
+                  ),
+                ),
+                if (deviceUnlockReady)
+                  TextButton(
+                    onPressed: authenticationPending
+                        ? null
+                        : () => _act(() async {
+                            await integrations.clearDeviceUnlock();
+                            await _refreshDeviceSecurity();
+                          }),
+                    child: const Text('Remove System lock'),
+                  ),
+              ],
+            ),
+            if (integrationError != null)
+              InfoBox(
+                icon: Icons.error_outline_rounded,
+                color: dangerColor,
+                text: integrationError!,
+              ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => _act(_refreshDeviceSecurity),
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Check again'),
+              ),
+            ),
+          ],
+        ],
+      ),
+      SectionCard(
+        title: 'Autofill',
+        icon: Icons.input_rounded,
+        children: [
+          SettingSwitch(
+            title: 'Allow confirmed autofill while unlocked',
+            subtitle: 'You approve every request.',
+            value: prefs.autofillEnabled,
+            onChanged: (v) => _act(() => _setAutofill(v)),
+          ),
+          if (integrations.isAndroid)
+            ..._androidAutofill()
+          else if (prefs.autofillEnabled)
+            ..._browserAutofill(),
+        ],
+      ),
+      SectionCard(
+        title: 'About',
+        icon: Icons.info_outline_rounded,
+        description: 'Spar Vault $appVersion. No telemetry, no account.',
+        children: [
           Wrap(
             spacing: 10,
             runSpacing: 10,
             children: [
-              OutlinedButton.icon(
-                onPressed: () => _act(_sendNearby),
-                icon: const Icon(Icons.send_outlined),
-                label: const Text('Send'),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => _act(_receiveNearby),
-                icon: const Icon(Icons.wifi_tethering),
-                label: const Text('Receive'),
-              ),
-            ],
-          ),
-        ],
-      ],
-    ),
-  ], subtitle: 'Manage encrypted archives and device synchronization');
-
-  Widget _settingsPage() => _page('Settings', [
-    SectionCard(
-      title: 'Session & layout',
-      icon: Icons.timer_outlined,
-      accentColor: accent,
-      children: [
-        DropdownButtonFormField<int>(
-          key: ValueKey('idle-${vault.preferences.idleMinutes}'),
-          initialValue: vault.preferences.idleMinutes,
-          decoration: const InputDecoration(
-            labelText: 'Lock after inactivity',
-            prefixIcon: Icon(
-              Icons.hourglass_empty_rounded,
-              size: 20,
-              color: dimText,
-            ),
-          ),
-          items: [1, 2, 5, 10, 15, 30]
-              .map((n) => DropdownMenuItem(value: n, child: Text('$n minutes')))
-              .toList(),
-          onChanged: (v) => _act(() async {
-            await vault.updatePreferences(
-              vault.preferences.copyWith(idleMinutes: v),
-            );
-            _touch();
-          }),
-        ),
-        const SizedBox(height: 12),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Lock immediately when minimized'),
-          subtitle: const Text(
-            'Off: switching apps keeps the session active until its inactivity deadline.',
-            style: TextStyle(fontSize: 12, color: dimText),
-          ),
-          value: vault.preferences.lockOnBackground,
-          onChanged: (v) => _act(
-            () => vault.updatePreferences(
-              vault.preferences.copyWith(lockOnBackground: v),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<int>(
-          initialValue: vault.preferences.pageSize,
-          decoration: const InputDecoration(
-            labelText: 'Items per page',
-            prefixIcon: Icon(
-              Icons.format_list_numbered_rounded,
-              size: 20,
-              color: dimText,
-            ),
-          ),
-          items: [10, 20, 50]
-              .map((n) => DropdownMenuItem(value: n, child: Text('$n items')))
-              .toList(),
-          onChanged: (v) => _act(
-            () => vault.updatePreferences(
-              vault.preferences.copyWith(pageSize: v),
-            ),
-          ),
-        ),
-      ],
-    ),
-    SectionCard(
-      title: 'Unlock methods',
-      icon: Icons.key_rounded,
-      accentColor: accent,
-      children: [
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: surface,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: accentDim,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(
-                  vault.passwordEnabled
-                      ? Icons.password_rounded
-                      : Icons.key_rounded,
-                  color: accent,
-                  size: 22,
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      vault.passwordEnabled
-                          ? 'Password & Secure Key active'
-                          : 'Secure Key only',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14,
-                      ),
+              if (AppUpdater().supported)
+                OutlinedButton(
+                  onPressed: () => _act(
+                    () => _dialog<void>(
+                      UpdateDialog(updater: AppUpdater(), touch: _touch),
+                      dismissible: false,
                     ),
-                    const SizedBox(height: 2),
-                    const Text(
-                      'The random secure key always remains an unlock method. No server reset exists.',
-                      style: TextStyle(color: dimText, fontSize: 12),
-                    ),
-                  ],
+                  ),
+                  child: const Text('Check for updates'),
                 ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            FilledButton.tonal(
-              onPressed: () => _act(_passwordSettings),
-              child: Text(
-                vault.passwordEnabled
-                    ? 'Change password'
-                    : 'Enable password unlock',
-              ),
-            ),
-            if (vault.passwordEnabled)
               OutlinedButton(
-                onPressed: () => _act(() async {
-                  if (await _confirm(
-                    'Remove password unlock?',
-                    'Make sure you still have your secure key before removing this unlock method.',
-                  )) {
-                    await vault.setPassword(null);
-                    passwordMode = false;
-                  }
-                }),
-                child: const Text('Remove password unlock'),
+                onPressed: () => showLicensePage(
+                  context: context,
+                  applicationName: 'Spar Vault',
+                  applicationVersion: appVersion,
+                ),
+                child: const Text('Open-source licenses'),
               ),
-            OutlinedButton(
-              onPressed: () => _act(_rotate),
-              child: const Text('Rotate secure key'),
-            ),
-          ],
-        ),
-        if (integrations.isAndroid || integrations.isDesktop) ...[
-          const SizedBox(height: 18),
-          const Divider(),
-          const SizedBox(height: 12),
-          Text(
-            deviceSecurity.explanation(true),
-            style: const TextStyle(fontSize: 13, color: dimText),
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              if (integrations.isAndroid)
-                FilledButton.tonalIcon(
-                  onPressed: authenticationPending
-                      ? null
-                      : () => _act(_enableBiometrics),
-                  icon: const Icon(Icons.fingerprint),
-                  label: const Text('Enable biometric unlock'),
-                ),
-              if (biometricReady)
-                OutlinedButton(
-                  onPressed: authenticationPending
-                      ? null
-                      : () => _act(() async {
-                          await integrations.clearBiometric();
-                          await _biometricState();
-                          setState(() {});
-                        }),
-                  child: const Text('Remove biometric unlock'),
-                ),
-              FilledButton.tonalIcon(
-                onPressed: authenticationPending
-                    ? null
-                    : () => _act(() => _enableBiometrics(deviceLock: true)),
-                icon: const Icon(Icons.lock_outline),
-                label: Text(
-                  deviceUnlockReady
-                      ? 'Replace System lock binding'
-                      : 'Enable System lock',
-                ),
-              ),
-              if (deviceUnlockReady)
-                OutlinedButton(
-                  onPressed: authenticationPending
-                      ? null
-                      : () => _act(() async {
-                          await integrations.clearDeviceUnlock();
-                          await _refreshDeviceSecurity();
-                        }),
-                  child: const Text('Remove System lock'),
-                ),
             ],
           ),
-          const SizedBox(height: 8),
-          Text(
-            deviceSecurity.systemDescription,
-            style: const TextStyle(fontSize: 12, color: dimText),
-          ),
-          if (integrationError != null) ...[
-            const SizedBox(height: 6),
-            Text(
-              integrationError!,
-              style: const TextStyle(color: dangerColor, fontSize: 13),
-            ),
-          ],
-          const SizedBox(height: 8),
-          TextButton.icon(
-            onPressed: () => _act(_refreshDeviceSecurity),
-            icon: const Icon(Icons.refresh_rounded, size: 16),
-            label: const Text('Refresh authentication status'),
-          ),
         ],
-      ],
-    ),
-    SectionCard(
-      title: 'Autofill integration',
-      icon: Icons.extension_outlined,
-      accentColor: noteColor,
-      children: [
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          value: vault.preferences.autofillEnabled,
-          title: const Text('Allow confirmed autofill while unlocked'),
-          subtitle: const Text(
-            'Never fills while the vault is locked. Each request requires explicit approval.',
-            style: TextStyle(fontSize: 12, color: dimText),
-          ),
-          onChanged: (v) => _act(() => _setAutofill(v)),
-        ),
-        const SizedBox(height: 12),
-        if (integrations.isAndroid) ...[
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: surface,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: deviceSecurity.autofillSelected
-                    ? successColor.withAlpha(50)
-                    : warningColor.withAlpha(50),
-              ),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  deviceSecurity.autofillSelected
-                      ? Icons.check_circle_rounded
-                      : Icons.info_outline_rounded,
-                  color: deviceSecurity.autofillSelected
-                      ? successColor
-                      : warningColor,
-                  size: 20,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    deviceSecurity.autofillSelected
-                        ? 'Android service: Spar Vault selected'
-                        : 'Android service: Spar Vault not selected — setup required',
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (vault.preferences.autofillEnabled &&
-              !deviceSecurity.autofillSelected) ...[
-            const SizedBox(height: 8),
-            const Text(
-              'Autofill is paused. Tap the settings button below to enable Spar Vault again.',
-              style: TextStyle(color: warningColor, fontSize: 13),
-            ),
-          ],
-          const SizedBox(height: 8),
-          const InfoBox(
-            text: 'Bind native apps to their installed signing certificates in each item. Android website autofill is refused because its form API omits the port. Use native app bindings; desktop/web website fill uses the bundled extension.',
-          ),
-          const SizedBox(height: 12),
-          FilledButton.tonal(
-            onPressed: () => _act(_autofillSettings),
-            child: const Text('Select Spar Vault in Android autofill settings'),
-          ),
-        ],
-        if (!integrations.isAndroid) ...[
-          const InfoBox(
-            text: 'Install the bundled Chrome/Edge extension. Configure its 32-letter extension ID here. Native desktop also needs the bundled native messaging host; web mode needs this vault tab open.',
-          ),
-          const SizedBox(height: 12),
-          FilledButton.tonalIcon(
-            icon: const Icon(Icons.settings_outlined, size: 18),
-            label: const Text('Configure browser extension ID'),
-            onPressed: () => _act(() async {
-              final c = TextEditingController(
-                text: vault.preferences.desktopExtensionId,
-              );
-              try {
-                final ok = await _dialog<bool>(
-                  AlertDialog(
-                    title: dialogTitle(
-                      'Browser extension ID',
-                      Icons.extension_outlined,
-                    ),
-                    content: VField(
-                      controller: c,
-                      label: '32-letter extension ID',
-                      touch: _touch,
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: const Text('Cancel'),
-                      ),
-                      FilledButton(
-                        onPressed: () => Navigator.pop(context, true),
-                        child: const Text('Save'),
-                      ),
-                    ],
-                  ),
-                );
-                if (ok == true) {
-                  await vault.updatePreferences(
-                    vault.preferences.copyWith(
-                      desktopExtensionId: c.text.trim(),
-                    ),
-                  );
-                }
-              } finally {
-                c.dispose();
-              }
-            }),
-          ),
-          if (bridge.statePath != null) ...[
-            const SizedBox(height: 10),
-            SelectableText(
-              'Native host state file: ${bridge.statePath}',
-              style: const TextStyle(fontSize: 12, color: dimText),
-            ),
-          ],
-        ],
-      ],
+      ),
+    ]);
+  }
+
+  List<Widget> _androidAutofill() => [
+    const SizedBox(height: 12),
+    InfoBox(
+      icon: deviceSecurity.autofillSelected
+          ? Icons.check_circle_outline_rounded
+          : Icons.warning_amber_rounded,
+      color: deviceSecurity.autofillSelected ? successColor : warningColor,
+      text: deviceSecurity.autofillSelected
+          ? 'Android service: Spar Vault selected'
+          : vault.preferences.autofillEnabled
+          ? 'Autofill is paused. Choose Spar Vault as the autofill service in Android settings.'
+          : 'Spar Vault is not your Android autofill service yet.',
     ),
     const SizedBox(height: 12),
-    Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: surface,
-        borderRadius: BorderRadius.circular(12),
+    const InfoBox(
+      text: 'Works in apps you link to a login. Websites in Android browsers can’t be verified, so they are never filled.',
+    ),
+    const SizedBox(height: 16),
+    Align(
+      alignment: Alignment.centerLeft,
+      child: OutlinedButton(
+        onPressed: () => _act(_autofillSettings),
+        child: const Text('Open Android autofill settings'),
       ),
-      child: Column(
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: Image.asset(
-              'assets/branding/app_icon.png',
-              width: 48,
-              height: 48,
-            ),
-          ),
-          const SizedBox(height: 12),
-          const Text(
-            'Spar Vault 0.2.8+11 • No telemetry • No provider recovery\nAttachments, old passwords, codes and settings are encrypted inside the vault. Managed runtimes cannot guarantee erasure of immutable strings or copies made by the OS.',
-            style: TextStyle(fontSize: 12, color: dimText, height: 1.5),
-            textAlign: TextAlign.center,
-          ),
-          TextButton(
-            onPressed: () => showLicensePage(
-              context: context,
-              applicationName: 'Spar Vault',
-              applicationVersion: '0.2.8+11',
-            ),
-            child: const Text('Open-source licenses'),
+    ),
+  ];
+
+  List<Widget> _browserAutofill() {
+    final id = vault.preferences.desktopExtensionId;
+    return [
+      const SizedBox(height: 12),
+      SettingRow(
+        icon: Icons.extension_outlined,
+        title: 'Browser extension',
+        description: id.isEmpty
+            ? 'For Chrome and Edge. Download Browser_Extension.zip from the Spar Vault releases page, follow its README, then enter the extension’s ID here.'
+            : 'Linked to $id',
+        active: id.isNotEmpty,
+        actions: [
+          OutlinedButton(
+            onPressed: () => _act(_configureExtension),
+            child: Text(id.isEmpty ? 'Enter extension ID' : 'Change ID'),
           ),
         ],
       ),
-    ),
-  ], subtitle: 'Application preferences, unlock credentials, and integrations');
+      if (kIsWeb)
+        const InfoBox(
+          text: 'Keep this tab open and unlocked while you use the extension.',
+        )
+      else if (bridge.statePath != null) ...[
+        const Text(
+          'The extension’s setup asks for this file:',
+          style: TextStyle(color: dimText),
+        ),
+        const SizedBox(height: 4),
+        SelectableText(
+          bridge.statePath!,
+          style: monoText.copyWith(fontSize: 12.5, color: textColor),
+        ),
+      ],
+    ];
+  }
+
+  Future<void> _configureExtension() async {
+    final id = await _dialog<String>(
+      ExtensionIdDialog(
+        value: vault.preferences.desktopExtensionId,
+        touch: _touch,
+      ),
+      dismissible: false,
+    );
+    if (id == null || !vault.unlocked) return;
+    await vault.updatePreferences(
+      vault.preferences.copyWith(desktopExtensionId: id),
+    );
+  }
 }

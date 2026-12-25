@@ -1,3 +1,21 @@
 'use strict';
-document.querySelector('#options').onclick=()=>chrome.runtime.openOptionsPage();
-document.querySelector('#fill').onclick=async()=>{const status=document.querySelector('#status');status.textContent='Waiting for approval in Spar Vault…';try{const r=await chrome.runtime.sendMessage({type:'request-fill'});status.textContent=r?.ok?'Filled. Submit the form yourself.':r?.error||'Request failed';}catch(_){status.textContent='Connection unavailable. Check integration options.';}};
+const status = document.querySelector('#status');
+const fill = document.querySelector('#fill');
+const show = (text, error = false) => {
+  status.textContent = text;
+  status.classList.toggle('error', error);
+};
+
+document.querySelector('#options').onclick = () => chrome.runtime.openOptionsPage();
+fill.onclick = async () => {
+  fill.disabled = true;
+  show('Approve the request in Spar Vault…');
+  try {
+    const reply = await chrome.runtime.sendMessage({type: 'request-fill'});
+    if (reply?.ok) show('Filled. Submit the form yourself.');
+    else show(reply?.error || 'The request failed.', true);
+  } catch (_) {
+    show('Spar Vault did not answer. Check Options.', true);
+  }
+  fill.disabled = false;
+};

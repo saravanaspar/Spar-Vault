@@ -1,19 +1,19 @@
 # Spar Vault confirmed autofill
 
-This source extension supports Chrome/Chromium and Edge on Linux and Windows. Android Chrome is not supported by this desktop extension. It fills only a single visible password form on the top page at its exact HTTPS origin, after approval in Spar Vault. It refuses HTTP pages, ambiguous forms, new-password forms, cross-origin form actions and changed target origins. It never submits forms.
+This extension supports Chrome/Chromium and Edge on Linux and Windows. Android Chrome is not supported by this desktop extension. It fills only a single visible password form on the top page at its exact HTTPS origin, after approval in Spar Vault. It refuses HTTP pages, ambiguous forms, new-password forms, cross-origin form actions and changed target origins. It never submits forms.
 
 ## Extension
 
-1. Open `chrome://extensions` or `edge://extensions`, enable Developer mode, and Load unpacked → this `extension` folder.
-2. Copy its 32-letter ID. In Spar Vault → Settings → Autofill, enable confirmed autofill and configure that ID.
-3. Open the extension's Integration options. Choose Desktop app or Open web vault tab.
-4. Save your login with its HTTPS website URL in the vault. Click the extension on the login page → Request autofill. Switch to the vault and approve the exact site/account within 30 seconds. The target login tab can then receive the selection; no autosubmit.
+1. Open `chrome://extensions` or `edge://extensions`, enable Developer mode, and Load unpacked → the `extension` folder next to this file.
+2. Copy its 32-letter ID. In Spar Vault → Settings → Autofill, allow confirmed autofill, then choose Enter extension ID.
+3. Open the extension's Options. Choose Desktop app or Spar Vault in a browser tab.
+4. Save your login with its HTTPS website URL in the vault. Click the extension on the login page → Fill this page. Switch to the vault and approve the exact site/account within 30 seconds. The target login tab can then receive the selection; no autosubmit.
 
 The extension needs activeTab, scripting, nativeMessaging and storage. Only non-secret connection settings are stored. Web mode asks for optional access to the selected vault origin only. Prior optional origin grants are removed when changing connections. Permissions are origin-level; the vault tab is additionally located by exact pathname.
 
 ## Linux native host
 
-The unlocked desktop app shows its **Native host state file** in Settings after autofill and the extension ID are configured. Use that exact path:
+The unlocked desktop app shows the path of its state file under Settings → Autofill after autofill and the extension ID are configured. Use that exact path, and run the command from the folder that contains `browser`:
 
 ```bash
 python3 browser/install_host.py --extension-id YOUR_32_LETTER_ID --state-file '/path/shown/by/Spar/Vault/bridge.json'
@@ -31,7 +31,7 @@ python -m PyInstaller --onefile --name spar_native_host browser/host.py
 python browser/install_host.py --extension-id YOUR_32_LETTER_ID --state-file "C:\path\shown\by\Spar\Vault\bridge.json" --host-executable dist/spar_native_host.exe
 ```
 
-The installer registers only HKCU native-host entries and restricts allowed_origins to that extension ID. Source-only delivery includes no executable or installer. Test a signed packaged host before distributing to other people.
+The installer registers only HKCU native-host entries and restricts allowed_origins to that extension ID. The download includes no executable or installer. Test a signed packaged host before distributing to other people.
 
 ## Web tab
 

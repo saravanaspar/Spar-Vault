@@ -10,5 +10,6 @@ export 'src/totp.dart';
 export 'src/transfer.dart';
 export 'src/authenticator_import.dart';
 export 'src/nearby.dart';
+export 'src/update.dart';
 
 export 'src/system_key.dart';
