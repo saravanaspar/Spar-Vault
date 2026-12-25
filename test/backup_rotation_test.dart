@@ -40,10 +40,26 @@ void main() {
     final otherId = 'b' * 32;
     final integrations = PlatformIntegrations();
     try {
-      final manual = File('${dir.path}${Platform.pathSeparator}spar-vault-1.svlt');
-      final otherAuto = File(
-        '${dir.path}${Platform.pathSeparator}spar-auto-$otherId-1700000000000000-01234567.svlt',
+      final manual = File(
+        '${dir.path}${Platform.pathSeparator}spar-vault-1.svlt',
       );
+      final otherAuto = File(
+        '${dir.path}${Platform.pathSeparator}spar-auto-$otherId-1700000000000000-01234567.svlt.json',
+      );
+      // Everything here is older than the automatic copies, and must survive.
+      final untouched =
+          [
+                'spar-vault-master-key.txt',
+                'spar-vault-2.svlt.json',
+                'notes.json',
+                for (var i = 0; i < 9; i++)
+                  'spar-auto-$vaultId-160000000000000$i-01234567.svlt',
+              ]
+              .map((name) => File('${dir.path}${Platform.pathSeparator}$name'))
+              .toList();
+      for (final file in untouched) {
+        await file.writeAsString(file.path);
+      }
       await manual.writeAsString('manual');
       await otherAuto.writeAsString('other-vault');
 
@@ -55,7 +71,11 @@ void main() {
       List<File> autoFiles() => dir
           .listSync()
           .whereType<File>()
-          .where((f) => f.uri.pathSegments.last.startsWith('spar-auto-$vaultId-'))
+          .where(
+            (f) =>
+                f.uri.pathSegments.last.startsWith('spar-auto-$vaultId-') &&
+                f.path.endsWith('.json'),
+          )
           .toList();
 
       final kept = autoFiles();
@@ -77,7 +97,10 @@ void main() {
         {4, 5, 6, 7, 8, 9, 10},
       );
 
-      // Unrelated files and other vaults' backups stay untouched.
+      // The key, .svlt files and other vaults' backups stay untouched.
+      for (final file in untouched) {
+        expect(await file.readAsString(), file.path);
+      }
       expect(await manual.readAsString(), 'manual');
       expect(await otherAuto.readAsString(), 'other-vault');
     } finally {

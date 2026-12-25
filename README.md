@@ -1,6 +1,6 @@
 # Spar Vault — Offline Password Manager
 
-**Spar Vault** is a free, open-source password manager and TOTP authenticator for **Android, Windows, Linux, macOS, and the web**. It stores logins, secure notes, authenticator secrets, and attachments in an encrypted vault on your device. Built with Flutter and Dart, it requires no account and includes no telemetry or cloud synchronization.
+**Spar Vault** is a free, open-source password manager and TOTP authenticator for **Android, Windows, Linux, macOS, and the web**. It stores logins, secure notes, authenticator secrets, and attachments in an encrypted vault on your device. Built with Flutter and Dart, it requires no account and includes no telemetry. Devices can sync through a server that you host yourself; without one, nothing leaves your device.
 
 [Download the latest release](https://github.com/saravanaspar/Spar-Vault/releases/latest) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
@@ -34,6 +34,7 @@ Spar Vault is under active development and has not undergone an independent secu
 - **System lock:** optional device authentication, using the protection available on each native platform.
 - **Confirmed autofill:** installed-app selection on Android and exact HTTPS-origin matching through the Chrome/Edge extension on supported desktop or web configurations.
 - **Backups and recovery:** encrypted `.svlt` export, authenticated restore, automatic backup copies, and secure-key rotation.
+- **Sync through your own server:** optional encrypted sync and cloud backup through a site you host and your own Cloudflare storage.
 - **Nearby transfer:** discover a receiving native device on the same Wi-Fi or hotspot, compare the pairing number, and send selected items or the entire item collection.
 - **Offline web access:** public application assets are cached after the first successful load; vault data remains in local encrypted storage.
 
@@ -68,9 +69,11 @@ Yes. Vault storage, password generation, password-health checks, and TOTP genera
 
 ### Does it include cloud sync or a self-hosted server?
 
-There is no sync, no hosted account and no recovery service. Each device keeps its own vault.
+The project runs no server, account or recovery service, and the app has no server address built in. You can host one yourself: see [hosting your own web vault](hosting/README.md).
 
-You can host the web app yourself and let it keep encrypted backups in your own Cloudflare storage. See [hosting your own web vault](hosting/README.md). These are backups, not sync: changes on one device do not appear on another until you restore a copy there.
+Then choose **Backups → Your own cloud → Turn on** in the app, and enter the address of your site and your backup code. On your other devices, choose **Restore from the cloud** and open the same vault with its password or secure key. From then on they sync while they are open. Only encrypted copies are stored. If the same item is edited on two devices before they sync, the newer edit wins and the other password stays in the item's password history.
+
+Without a server, automatic copies can go to a folder instead.
 
 ### How do I update?
 

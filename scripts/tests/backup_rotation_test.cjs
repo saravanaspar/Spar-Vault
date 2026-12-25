@@ -138,11 +138,20 @@ test('browser-directory keeps only the latest 7 backups and skips duplicates', a
   };
   settings.set('directory', handle);
   const id = 'b'.repeat(32);
+  const untouched = [
+    'spar-vault-master-key.txt', 'spar-vault-35.svlt', 'notes.json',
+    `spar-auto-${id}-0000000000000001-${crypto.randomUUID()}.svlt`,
+    `spar-auto-${'c'.repeat(32)}-0000000000000001-${crypto.randomUUID()}.svlt.json`,
+  ];
+  const others = new Map(untouched.map((name) => [name, 'mine']));
+  others.forEach((value, name) => files.set(name, value));
+  const automatic = () => [...files.entries()].filter(([name]) => !others.has(name));
   for (let i = 0; i < 9; i++) {
     await window.sparBackupWrite('browser-directory', `dir-encrypted-${i}`, id);
   }
-  assert.equal(files.size, 7);
-  const retainedValues = [...files.entries()]
+  assert.equal(automatic().length, 7);
+  assert.ok(automatic().every(([name]) => name.endsWith('.svlt.json')));
+  const retainedValues = automatic()
     .sort((a, b) => b[0].localeCompare(a[0]))
     .map(([, v]) => v);
   assert.deepEqual(retainedValues, [
@@ -155,5 +164,7 @@ test('browser-directory keeps only the latest 7 backups and skips duplicates', a
     'dir-encrypted-2',
   ]);
   await window.sparBackupWrite('browser-directory', 'dir-encrypted-8', id);
-  assert.equal(files.size, 7);
+  assert.equal(automatic().length, 7);
+  // The key, .svlt files and other vaults' copies are never deleted.
+  assert.ok(untouched.every((name) => files.get(name) === 'mine'));
 });

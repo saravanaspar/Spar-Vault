@@ -14,11 +14,14 @@ String formatDate(DateTime value) {
   return '${date.day} ${_months[date.month - 1]} ${date.year}';
 }
 
-String formatDateTime(DateTime value) {
+String formatTime(DateTime value) {
   final date = value.toLocal();
   String two(int part) => part.toString().padLeft(2, '0');
-  return '${formatDate(date)}, ${two(date.hour)}:${two(date.minute)}';
+  return '${two(date.hour)}:${two(date.minute)}';
 }
+
+String formatDateTime(DateTime value) =>
+    '${formatDate(value)}, ${formatTime(value)}';
 
 String timeAgo(DateTime value, DateTime now) {
   final days = now.difference(value).inDays;

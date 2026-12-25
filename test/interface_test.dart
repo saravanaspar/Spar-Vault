@@ -366,6 +366,45 @@ void main() {
     expect(result!.code, 'C' * 20);
   });
 
+  testWidgets('apps ask where the cloud is and keep it with the code', (
+    tester,
+  ) async {
+    phone(tester);
+    final tried = <String>[];
+    CloudConnection? result;
+    await host(tester);
+    final closed = dialogOpener<CloudConnection>(
+      tester,
+      CloudCodeDialog(
+        restoring: false,
+        askAddress: true,
+        touch: () {},
+        connect: (account) async {
+          tried.add(account);
+          if (tried.length == 1) throw const SocketException('no such host');
+          return const [];
+        },
+      ),
+    )().then((value) => result = value);
+    await tester.pumpAndSettle();
+    Future<void> submit(String site) async {
+      await tester.enterText(field('Site address'), site);
+      await tester.enterText(field('Backup code'), 'c' * 20);
+      await tester.tap(find.widgetWithText(FilledButton, 'Turn on'));
+      await tester.pumpAndSettle();
+    }
+
+    await submit('http://vault.example.com');
+    expect(errorOf(tester, 'Site address'), contains('vault.example.com'));
+    expect(tried, isEmpty);
+    await submit('wrong.example.com');
+    expect(errorOf(tester, 'Site address'), contains('No cloud backup'));
+    expect(errorOf(tester, 'Backup code'), isNull);
+    await submit('https://vault.example.com/');
+    await closed;
+    expect(result!.code, '${'C' * 20}@vault.example.com');
+  });
+
   testWidgets('messages show above dialogs and replace each other', (
     tester,
   ) async {

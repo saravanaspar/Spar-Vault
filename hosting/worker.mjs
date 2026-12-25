@@ -74,7 +74,8 @@ export default {
     if (!await allowed(request, env.BACKUP_CODE)) return reply(401, {error: 'wrong backup code'});
     const path = new URL(request.url).pathname.replace(/^\/backup\//, '');
     if (request.method === 'GET' && path === '') {
-      return reply(200, {copies: (await copies(env.COPIES)).map(({key, size}) => ({name: key, size}))});
+      // The nonce tells an app whether it already has a version, without a download.
+      return reply(200, {copies: (await copies(env.COPIES)).map(({key, size, customMetadata}) => ({name: key, size, nonce: customMetadata?.nonce}))});
     }
     if (request.method === 'GET' && COPY.test(path)) {
       const object = await env.COPIES.get(path);
