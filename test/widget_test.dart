@@ -164,8 +164,8 @@ void main() {
           .firstWhere(
             (s) => RegExp(r'^(?:[A-F0-9]{8} ){7}[A-F0-9]{8}$').hasMatch(s),
           );
-      await tester.ensureVisible(find.text('Copy master key'));
-      await tester.tap(find.text('Copy master key'));
+      await tester.ensureVisible(find.text('Copy key'));
+      await tester.tap(find.text('Copy key'));
       await tester.pumpAndSettle();
       expect(
         clipboard == keyText,
@@ -185,7 +185,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Add login'), findsOneWidget);
       expect(store.value != null, isTrue);
-      expect(find.text('Copy master key'), findsNothing);
+      expect(find.text('Copy key'), findsNothing);
       expect(find.text('Save key file'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -320,13 +320,14 @@ void main() {
     );
     await tester.tap(find.byTooltip('Next page'));
     await tester.pumpAndSettle();
-    expect(find.text('Page 2 / 2 • 35 items'), findsOneWidget);
+    expect(find.text('Page 2 of 2'), findsOneWidget);
     await tester.drag(find.byType(ListView).first, const Offset(0, 2000));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, 'Entry 00');
     await tester.pumpAndSettle();
     expect(find.widgetWithText(ListTile, 'Entry 00'), findsOneWidget);
-    expect(find.text('Page 1 / 1 • 1 items'), findsOneWidget);
+    expect(find.text('1 of 35 items'), findsOneWidget);
+    expect(find.byTooltip('Next page'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets(

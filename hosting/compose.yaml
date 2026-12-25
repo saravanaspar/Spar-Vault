@@ -1,0 +1,39 @@
+name: spar-vault
+services:
+  web:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    user: "101:101"
+    volumes:
+      - ./web:/srv:ro
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./headers.conf:/etc/nginx/headers.conf:ro
+    healthcheck:
+      test: wget -q -O /dev/null http://127.0.0.1:8080/version.json
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+    mem_limit: 64m
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging:
+      options: { max-size: 1m, max-file: "2" }
+  tunnel:
+    image: cloudflare/cloudflared:2026.10.3
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+    user: "1000:1000"
+    volumes:
+      - ./tunnel:/etc/cloudflared:ro
+    depends_on:
+      web: { condition: service_healthy }
+    mem_limit: 128m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging:
+      options: { max-size: 1m, max-file: "2" }

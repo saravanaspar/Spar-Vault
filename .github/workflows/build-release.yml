@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
@@ -37,6 +37,8 @@ jobs:
           flutter analyze
           flutter test
           (cd packages/vault_core && dart analyze && dart test)
+          # Web numbers differ from native ones, so codes are also tested in Chrome.
+          (cd packages/vault_core && dart test -p chrome test/totp_test.dart test/authenticator_import_test.dart)
           python3 -m unittest discover -s browser/tests -v
           python3 -m unittest discover -s scripts/tests -v
 
@@ -54,6 +56,8 @@ jobs:
             os: windows-2025
           - target: macos
             os: macos-15
+          - target: web
+            os: ubuntu-24.04
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -69,7 +73,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
@@ -91,8 +95,19 @@ jobs:
         run: |
           flutter build apk --"$ANDROID_MODE"
           python3 scripts/release_tools.py package --target android --mode "$ANDROID_MODE"
+      - name: Build web and check it in Chrome
+        if: matrix.target == 'web'
+        run: |
+          flutter build web --release --no-web-resources-cdn
+          python3 scripts/prepare_web.py build/web
+          npm install --no-save --no-package-lock --ignore-scripts playwright@1.66.1
+          npx playwright install chromium
+          SPAR_START_SERVER=1 SPAR_BROWSER_PATH=/usr/bin/google-chrome node scripts/web_smoke.cjs http://127.0.0.1:8081
+          node scripts/extension_smoke.cjs
+          python3 scripts/release_tools.py package --target web
+          python3 scripts/release_tools.py package --target extension
       - name: Build desktop
-        if: matrix.target != 'android'
+        if: contains(fromJSON('["linux", "windows", "macos"]'), matrix.target)
         env:
           TARGET: ${{ matrix.target }}
         run: |
@@ -135,5 +150,6 @@ jobs:
       - name: Tag tested version and publish all bundles
         env:
           GH_TOKEN: ${{ github.token }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: python3 scripts/release_tools.py publish
 

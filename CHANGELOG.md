@@ -2,6 +2,43 @@
 
 Notable changes to Spar Vault are recorded here, newest first. The entries below summarize the recorded source updates from 0.2.0 onward.
 
+## 0.2.9
+
+### Added
+
+- Releases now include the prepared web app and the Chrome and Edge extension.
+- The app asks before it drops unsaved changes in the item editor.
+- A reminder on the first page when the vault has no recent backup.
+- The web app asks the browser to protect its storage, and shows the status under Backups.
+- Ctrl+F or Cmd+F jumps to search, and Cmd+L locks the vault on macOS.
+- Check for updates under Settings > About. An update is used only if it is signed with the project's key and the download matches. The app never checks by itself. Android installs it, desktop apps save it to Downloads, and the web app reloads.
+- Self-hosted web vaults can keep encrypted backups in their owner's Cloudflare storage, and restore from it on a new device. See [hosting](hosting/README.md).
+
+### Changed
+
+- Redesigned interface: a compact vault list, clearer pages for codes, security, backups and settings, larger touch targets and higher text contrast. Text now uses the Inter typeface.
+- Wrong keys and passwords are explained beside the field. Dialogs stay open so you can correct them.
+- Messages appear above dialogs, and a new one replaces the old one.
+- Creating a vault asks for the new password twice.
+- Codes show the account they belong to, are sorted by name, and copy with one tap.
+- The app says why it locked after inactivity. Back returns to the vault list on Android.
+- Items marked as short passwords now have fewer than 12 characters, which matches the generator. The limit was 16.
+- Website addresses typed without `https://` get it automatically.
+- The Android release is an APK, no longer wrapped in a ZIP.
+- Automatic copies inside a browser take less space: the newest three are kept, not seven, and none once cloud backup is on.
+
+### Fixed
+
+- Web: authenticator codes always showed "Code unavailable".
+- Web: offline mode never installed, because its file list named a file that Flutter no longer writes. Builds now fail if a listed file is missing.
+- Web: hosts that redirect `/index.html` no longer break offline mode.
+- Web: the page showed nothing while the app downloaded. It now shows a loading screen, and an explanation if loading fails.
+- Backups that Android saved as `.svlt.json` can be picked again when restoring.
+- Web: Japanese, emoji and other scripts showed as empty boxes. Their fonts are now part of the build, so the app still contacts no other server.
+- Long text and large text sizes no longer overflow on small phones.
+- Reduced-motion settings are respected.
+- Screen readers read headings, fields and list items as separate, complete labels.
+
 ## 0.2.8
 
 ### Changed

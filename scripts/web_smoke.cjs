@@ -1,56 +1,337 @@
-/* Real Chromium checks, synthetic secrets, disposable browser profiles. */
-const {chromium}=require('playwright');
-const fs=require('fs');const assert=require('assert/strict');const {spawn}=require('child_process');
-(async()=>{
- const url=process.argv[2]||'http://127.0.0.1:8081';
- let server;if(process.env.SPAR_START_SERVER==='1'){server=spawn('python3',['scripts/serve_web.py','build/web','--port',new URL(url).port]);await new Promise((resolve,reject)=>{server.stdout.once('data',resolve);server.once('error',reject);});}
- const browser=await chromium.launch({headless:true,executablePath:process.env.SPAR_BROWSER_PATH,args:['--no-sandbox']});
- const context=await browser.newContext({viewport:{width:1280,height:1400},acceptDownloads:true});
- const page=await context.newPage(),errors=[],external=new Set(),missing=[];
- page.setDefaultTimeout(30000);
- page.on('console',m=>{if(m.text().includes('Spar Vault:'))console.log(m.text());});page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(r.url().startsWith('http')&&new URL(r.url()).origin!==new URL(url).origin)external.add(r.url());});page.on('response',r=>{if(r.status()>=400)missing.push(r.url());});
- const semantics=async p=>{await p.locator('flt-semantics-placeholder').waitFor();await p.locator('flt-semantics-placeholder').evaluate(e=>e.click());await p.getByRole('button').first().waitFor();};
- const stored=p=>p.evaluate(()=>new Promise((resolve,reject)=>{const r=indexedDB.open('sable-vault-v1',1);r.onerror=()=>reject(Error('IDB'));r.onsuccess=()=>{const db=r.result,q=db.transaction('vault').objectStore('vault').get('snapshot');q.onsuccess=()=>{resolve(q.result);db.close();};q.onerror=()=>reject(Error('read'));};}));
- const enter=async(p,label,value)=>{const target=p.getByLabel(label,{exact:true});await target.click();await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));await p.keyboard.press('Control+A');await p.keyboard.insertText(value);await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));await p.keyboard.press('Tab');};
- const unlock=async(p,value,password=false)=>{await enter(p,password?'Unlock password':'Secure key',value);await p.getByRole('button',{name:'Unlock vault',exact:true}).click();await p.getByRole('button',{name:'Add item',exact:true}).waitFor();};
- const lock=async p=>p.getByRole('button',{name:'Lock vault (Ctrl+L)',exact:true}).click();
- const password='synthetic amber walnut telescope 392';
- try{
-  await page.goto(url);await semantics(page);assert.equal(await page.title(),'Spar Vault');
-  await page.getByRole('button',{name:'Create a new vault',exact:true}).click();
-  const master=(await page.locator('body').innerText()).match(/\b(?:[A-F0-9]{8} ){7}[A-F0-9]{8}\b/)?.[0];assert(master,'Enrollment key rendered');
-  await context.grantPermissions(['clipboard-read','clipboard-write']);await page.getByRole('button',{name:'Copy master key',exact:true}).click();assert((await page.evaluate(()=>navigator.clipboard.readText()))===master,'Full key copied');
-  await page.getByRole('button',{name:'Save key file',exact:true}).click();let download=page.waitForEvent('download');await page.getByRole('alertdialog').getByRole('button',{name:'Continue',exact:true}).click();const d=await download;assert(fs.readFileSync(await d.path(),'utf8').trim()===master,'Full key saved');await d.delete();
-  await enter(page,'Re-enter the full master key',master);await page.getByRole('checkbox').click();await page.getByRole('switch').click();await enter(page,'Unlock password (15+ characters)',password);
-  const start=Date.now();await page.getByRole('button',{name:'Create encrypted vault',exact:true}).click();await page.getByRole('button',{name:'Add item',exact:true}).waitFor();console.log('PASS password enrollment ('+(Date.now()-start)+' ms), key copy/save');
-  await page.getByRole('button',{name:'Add item',exact:true}).click();await enter(page,'Title','Synthetic browser login');await enter(page,'Email / username','test@example.invalid');await enter(page,'Password','SYNTHETIC_password_for_test_only!');await enter(page,'Website URL (HTTPS for autofill)','https://example.test');await page.getByRole('button',{name:'Save item',exact:true}).click();await page.getByRole('button',{name:/Synthetic browser login/}).waitFor();
-  await page.getByRole('button',{name:/Synthetic browser login/}).click();for(const [label,value] of [['Username','test@example.invalid'],['Website','https://example.test'],['Password','SYNTHETIC_password_for_test_only!']]){await page.getByRole('button',{name:'Copy '+label,exact:true}).click();await page.waitForFunction(async v=>(await navigator.clipboard.readText())===v,value);}await page.getByRole('button',{name:'Close',exact:true}).click();
-  await page.getByRole('button',{name:/^Settings/}).click();
-  await page.getByRole('button',{name:'Configure extension ID',exact:true}).click();await enter(page,'32-letter extension ID','a'.repeat(32));await page.getByRole('alertdialog').getByRole('button',{name:'Save',exact:true}).click();
-  await page.getByRole('switch',{name:/Allow confirmed autofill/}).click();await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
-  const bridgeResult=page.evaluate(()=>new Promise((resolve,reject)=>{
-    const nonce='b'.repeat(32);const timer=setTimeout(()=>{window.removeEventListener('message',listener);reject(Error('Bridge timeout'));},10000);
-    const listener=e=>{if(e.source===window&&e.origin===location.origin&&e.data?.source==='spar-vault-response'&&e.data.nonce===nonce){clearTimeout(timer);window.removeEventListener('message',listener);resolve(e.data);}};
-    window.addEventListener('message',listener);window.postMessage({source:'spar-vault-extension',extensionId:'a'.repeat(32),type:'fill',nonce,origin:'https://example.test'},location.origin);
-  })).catch(e=>({error:e.message}));
-  await page.getByRole('alertdialog').getByText('Approve autofill',{exact:true}).waitFor();await page.getByRole('alertdialog').getByRole('button',{name:/Synthetic browser login/}).click();
-  const bridgeReply=await bridgeResult;assert.equal(bridgeReply.origin,'https://example.test');assert.equal(bridgeReply.username,'test@example.invalid');assert.equal(bridgeReply.password,'SYNTHETIC_password_for_test_only!');console.log('PASS web autofill bridge configured ID/nonce and approved exact-origin credential');
-  await page.getByRole('button',{name:/^Vault Tab/}).click();
-  const backup=await stored(page);for(const secret of [master,password,'Synthetic browser login','test@example.invalid','SYNTHETIC_password_for_test_only!'])assert(!backup.includes(secret),'No test plaintext in storage');console.log('PASS encrypted entry storage');
-  await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:/Synthetic browser login/}).waitFor();await page.setViewportSize({width:1280,height:1400});
-  await lock(page);await enter(page,'Unlock password','wrong password here 123');await page.getByRole('button',{name:'Unlock vault',exact:true}).click();await page.getByText(/Cannot open: wrong credentials/).first().waitFor();assert.equal(await stored(page),backup);await unlock(page,password,true);console.log('PASS wrong password refusal and password unlock');
-  await lock(page);await page.getByRole('button',{name:'Secure key',exact:true}).click();await unlock(page,master);await page.reload();await semantics(page);await unlock(page,password,true);console.log('PASS secure-key unlock and password unlock after reload');
-  const other=await browser.newContext({viewport:{width:1000,height:1000}});const restored=await other.newPage();restored.setDefaultTimeout(30000);await restored.goto(url);await semantics(restored);
-  let chooser=restored.waitForEvent('filechooser');await restored.getByRole('button',{name:'Restore encrypted backup',exact:true}).click();await(await chooser).setFiles({name:'synthetic.svlt',mimeType:'application/octet-stream',buffer:Buffer.from(backup)});
-  await enter(restored,'Backup unlock password',password);await restored.getByRole('button',{name:'Verify credentials',exact:true}).click();await restored.getByRole('alertdialog').getByText('Restore verified backup?',{exact:true}).waitFor();await restored.getByRole('alertdialog').getByRole('button',{name:'Continue',exact:true}).click();await restored.getByRole('button',{name:/Synthetic browser login/}).waitFor();const restoredBackup=await stored(restored);assert.notEqual(restoredBackup,backup);assert.equal(JSON.parse(JSON.parse(restoredBackup).vault).vaultId,JSON.parse(JSON.parse(backup).vault).vaultId);console.log('PASS password-based authenticated restore with device integrations reset');
-  await lock(restored);const tampered=JSON.parse(backup),inner=JSON.parse(tampered.vault),ct=Buffer.from(inner.ciphertext,'base64');ct[0]^=1;inner.ciphertext=ct.toString('base64');tampered.vault=JSON.stringify(inner);
-  chooser=restored.waitForEvent('filechooser');await restored.getByRole('button',{name:'Restore encrypted backup',exact:true}).click();await(await chooser).setFiles({name:'damaged.svlt',mimeType:'application/octet-stream',buffer:Buffer.from(JSON.stringify(tampered))});await enter(restored,'Backup unlock password',password);await restored.getByRole('button',{name:'Verify credentials',exact:true}).click();await restored.getByText(/Cannot open: wrong credentials/).first().waitFor();assert.equal(await stored(restored),restoredBackup);await other.close();console.log('PASS damaged restore cannot replace current vault');
-  // The backup helper stores ciphertext only, rotates seven copies, and reads them.
-  await page.evaluate(async()=>{const r=indexedDB.deleteDatabase('spar-backups-v1');await new Promise(res=>r.onsuccess=res);for(let i=0;i<9;i++){await window.sparBackupWrite('browser-storage','encrypted-test-'+i,'a'.repeat(32));}});
-  const copies=await page.evaluate(async()=>JSON.parse(await window.sparBackupList('a'.repeat(32))));assert.equal(copies.length,7);assert((await page.evaluate(name=>window.sparBackupRead(name),copies[0])).startsWith('encrypted-test-'));console.log('PASS browser backup rotation/readback');
-  await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);await page.evaluate(()=>navigator.serviceWorker.ready);
-  const cachedUrls=await page.evaluate(async()=>{const names=(await caches.keys()).filter(n=>n.startsWith('spar-static-'));const urls=[];for(const n of names){for(const req of await(await caches.open(n)).keys())urls.push(req.url);}return urls;});assert(cachedUrls.length>15);assert(cachedUrls.every(u=>new URL(u).origin===new URL(url).origin&&!/\.(svlt|svx)(?:$|\?)/.test(u)&&!new URL(u).search),'Public static cache only');
-  await context.setOffline(true);await page.reload();await semantics(page);await unlock(page,password,true);console.log('PASS public-only offline assets and password unlock');
-  assert.equal(external.size,0,'No external requests');assert.equal(errors.length,0,'No page errors');assert.equal(missing.length,0,'No missing assets');console.log('PASS no external requests, missing assets or browser errors');
- }catch(e){const messages=await page.locator('body').innerText();for(const text of ['Re-enter the complete key exactly.','Passwords do not match.','Invalid vault field.','Use a unique password','Operation failed.','Session expired.']){if(messages.includes(text))console.log('UI validation:',text);}console.log('Check failed; DOM and secrets are intentionally not logged.');throw e;}finally{await context.close();await browser.close();server?.kill();}
-})().catch(e=>{console.error('Web check failed:',e.message);process.exitCode=1;});
+/* Real Chrome checks with synthetic secrets in disposable browser profiles.
+   Usage: SPAR_START_SERVER=1 node scripts/web_smoke.cjs http://127.0.0.1:8081 */
+'use strict';
+const assert = require('assert/strict');
+const {spawn} = require('child_process');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const {pathToFileURL} = require('url');
+const {chromium} = require('playwright');
+
+const url = new URL(process.argv[2] || 'http://127.0.0.1:8081').href;
+const origin = new URL(url).origin;
+const PASSWORD = 'synthetic amber walnut telescope 392';
+const LOGIN = {
+  title: 'Synthetic browser login', username: 'test@example.invalid',
+  password: 'SYNTHETIC_password_for_test_only!', seed: 'JBSWY3DPEHPK3PXP',
+};
+
+// An independent RFC 6238 implementation to compare the app's codes with.
+const totp = (seed, time) => {
+  const bits = [...seed].map(c => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');
+  const key = Buffer.from(bits.match(/.{8}/g).map(byte => parseInt(byte, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(time / 30000)));
+  const hash = crypto.createHmac('sha1', key).update(counter).digest(), offset = hash[19] & 15;
+  return String((hash.readUInt32BE(offset) & 0x7fffffff) % 1e6).padStart(6, '0');
+};
+
+/** The real cloud copy worker, with its storage in memory. */
+const cloud = async () => {
+  const {default: worker} = await import(pathToFileURL(path.join(__dirname, '../hosting/worker.mjs')).href);
+  const files = new Map(), code = 'SYNTHETICCODEFORTEST';
+  const COPIES = {
+    list: async ({prefix = ''}) => ({truncated: false, objects: [...files].filter(([key]) => key.startsWith(prefix))
+      .map(([key, value]) => ({key, size: value.bytes.byteLength, customMetadata: value.customMetadata}))}),
+    put: async (key, bytes, {customMetadata}) => { files.set(key, {bytes, customMetadata}); },
+    get: async key => files.has(key) ? {body: files.get(key).bytes} : null,
+    delete: async keys => { keys.forEach(key => files.delete(key)); },
+  };
+  return {
+    code,
+    texts: () => [...files.values()].map(value => Buffer.from(value.bytes).toString()),
+    async attach(context) {
+      await context.route('**/host.json', route => route.fulfill({json: {cloudBackup: true}}));
+      await context.route('**/backup/**', async route => {
+        const request = route.request();
+        const response = await worker.fetch(new Request(request.url(), {
+          method: request.method(), headers: {authorization: request.headers().authorization}, body: request.postDataBuffer() ?? undefined,
+        }), {COPIES, BACKUP_CODE: code});
+        await route.fulfill({status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer())});
+      });
+    },
+  };
+};
+
+/** Page helpers that work through the app's accessibility tree. */
+const drive = page => {
+  const button = name => page.getByRole('button', {name, exact: typeof name === 'string'});
+  const dialog = () => page.getByRole('alertdialog').or(page.getByRole('dialog')).last();
+  const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const enter = async (label, value) => {
+    await page.getByLabel(label, {exact: true}).click();
+    await frames();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.insertText(value);
+    await frames();
+  };
+  const vaultOpen = () => page.getByRole('heading', {name: 'Your vault', exact: true}).waitFor();
+  return {
+    page, button, dialog, enter, frames, vaultOpen,
+    async semantics() {
+      const placeholder = page.locator('flt-semantics-placeholder');
+      await placeholder.waitFor({state: 'attached'});
+      await placeholder.evaluate(element => element.click());
+      await page.locator('flt-semantics-host [role=button]').first().waitFor();
+    },
+    open: section => button(new RegExp('^' + section + '\\s+Tab')).click(),
+    lock: () => button('Lock vault (Ctrl+L)').click(),
+    async unlock(value, label = 'Unlock password') {
+      await enter(label, value);
+      await button('Unlock vault').click();
+      await vaultOpen();
+    },
+    async chooseBackup(action, name, text) {
+      const chooser = page.waitForEvent('filechooser');
+      await button(action).click();
+      await (await chooser).setFiles({name, mimeType: 'application/octet-stream', buffer: Buffer.from(text)});
+      await button('Unlock backup').waitFor();
+    },
+    stored: () => page.evaluate(() => new Promise((resolve, reject) => {
+      const request = indexedDB.open('sable-vault-v1', 1);
+      request.onerror = () => reject(Error('storage'));
+      request.onsuccess = () => {
+        const read = request.result.transaction('vault').objectStore('vault').get('snapshot');
+        read.onsuccess = () => { resolve(read.result); request.result.close(); };
+        read.onerror = () => reject(Error('read'));
+      };
+    })),
+  };
+};
+
+const until = async (check, what) => {
+  for (let tries = 0; !await check(); tries++) {
+    assert(tries < 100, what);
+    await new Promise(done => setTimeout(done, 100));
+  }
+};
+
+const main = async () => {
+  let server;
+  if (process.env.SPAR_START_SERVER === '1') {
+    server = spawn('python3', ['scripts/serve_web.py', 'build/web', '--port', new URL(url).port]);
+    await new Promise((resolve, reject) => { server.stdout.once('data', resolve); server.once('error', reject); });
+  }
+  const browser = await chromium.launch({headless: true, executablePath: process.env.SPAR_BROWSER_PATH, args: ['--no-sandbox']});
+  const problems = [];
+  const newVault = async service => {
+    // Requests that pass a service worker cannot be answered by the test.
+    const context = await browser.newContext({viewport: {width: 1280, height: 1400}, acceptDownloads: true, serviceWorkers: service ? 'block' : 'allow'});
+    await service?.attach(context);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], {origin});
+    // Headless Chrome cannot answer a folder picker, so keys are downloaded.
+    await context.addInitScript(() => { window.showDirectoryPicker = undefined; });
+    const page = await context.newPage();
+    page.setDefaultTimeout(30000);
+    page.on('pageerror', error => problems.push('page error: ' + error.message));
+    page.on('console', message => { if (message.text().includes('Spar Vault:')) problems.push(message.text()); });
+    page.on('request', request => {
+      if (request.url().startsWith('http') && new URL(request.url()).origin !== origin) problems.push('external: ' + request.url());
+    });
+    page.on('response', response => { if (response.status() >= 400) problems.push(response.status() + ' ' + response.url()); });
+    await page.goto(url);
+    const app = drive(page);
+    await app.semantics();
+    return {context, ...app};
+  };
+  const clipboard = page => page.evaluate(() => navigator.clipboard.readText());
+
+  try {
+    const app = await newVault(), {page, button, enter} = app;
+    assert.equal(await page.title(), 'Spar Vault');
+    assert.equal(await page.locator('#spar-splash').count(), 0, 'Loading screen removed');
+
+    await button('Create a new vault').click();
+    await button('Copy key').waitFor();
+    const key = (await page.locator('body').innerText()).match(/\b(?:[A-F0-9]{8} ){7}[A-F0-9]{8}\b/)?.[0];
+    assert(key, 'Enrollment key shown');
+    await button('Copy key').click();
+    await app.frames();
+    assert.equal(await clipboard(page), key);
+    await button('Save key file').click();
+    const [download] = await Promise.all([page.waitForEvent('download'), app.dialog().getByRole('button', {name: 'Continue', exact: true}).click()]);
+    assert.equal(fs.readFileSync(await download.path(), 'utf8').trim(), key);
+    await download.delete();
+    await enter('Re-enter the secure key', key);
+    await page.getByRole('checkbox').click();
+    await page.getByRole('switch').click();
+    await enter('Unlock password (15+ characters)', PASSWORD);
+    await enter('Repeat the password', PASSWORD + ' typo');
+    await button('Create encrypted vault').click();
+    await page.getByText('The passwords don’t match.').first().waitFor();
+    assert.equal(await app.stored(), undefined, 'No vault from mismatched passwords');
+    await enter('Repeat the password', PASSWORD);
+    await button('Create encrypted vault').click();
+    await app.vaultOpen();
+    console.log('PASS setup: key copy and save, password confirmation');
+
+    await button('Add login').click();
+    await enter('Title', LOGIN.title);
+    await enter('Email / username', LOGIN.username);
+    await enter('Password', LOGIN.password);
+    await enter('Website', 'example.test');
+    await page.keyboard.press('Escape');
+    await button('Keep editing').click();
+    await page.getByRole('tab', {name: '2FA'}).click();
+    await enter('Setup key or otpauth link', LOGIN.seed);
+    await button('Save item').click();
+    const item = button(new RegExp('^' + LOGIN.title));
+    await item.click();
+    for (const [label, value] of [['Username', LOGIN.username], ['Website', 'https://example.test'], ['password', LOGIN.password]]) {
+      await button('Copy ' + label).last().click();
+      await page.waitForFunction(async expected => (await navigator.clipboard.readText()) === expected, value);
+    }
+    await button('Close').click();
+    console.log('PASS add login: Escape keeps edits, https:// added, details copy');
+
+    await app.open('Codes');
+    await button('Copy authenticator code').waitFor();
+    const before = Date.now();
+    await button('Copy authenticator code').click();
+    await page.waitForFunction(async () => /^\d{6}$/.test(await navigator.clipboard.readText()));
+    const code = await clipboard(page);
+    assert([totp(LOGIN.seed, before), totp(LOGIN.seed, Date.now())].includes(code), 'Authenticator code is correct');
+    console.log('PASS authenticator code matches an independent calculation');
+
+    await app.open('Settings');
+    await page.getByRole('switch', {name: /Allow confirmed autofill/}).click();
+    await button('Enter extension ID').click();
+    await enter('Extension ID', 'a'.repeat(32));
+    await button('Save').click();
+    await button('Change ID').waitFor();
+    const bridge = page.evaluate(() => new Promise((resolve, reject) => {
+      const nonce = 'b'.repeat(32), timer = setTimeout(() => reject(Error('Bridge timeout')), 15000);
+      window.addEventListener('message', event => {
+        if (event.source !== window || event.data?.source !== 'spar-vault-response' || event.data.nonce !== nonce) return;
+        clearTimeout(timer);
+        resolve(event.data);
+      });
+      window.postMessage({source: 'spar-vault-extension', extensionId: 'a'.repeat(32), type: 'fill', nonce, origin: 'https://example.test'}, location.origin);
+    }));
+    await page.getByText('Approve autofill').first().waitFor();
+    await app.dialog().getByRole('button', {name: new RegExp('^' + LOGIN.title)}).click();
+    const reply = await bridge;
+    assert.deepEqual([reply.origin, reply.username, reply.password], ['https://example.test', LOGIN.username, LOGIN.password]);
+    console.log('PASS autofill bridge: extension ID, nonce, exact origin and approval');
+
+    await app.open('Vault');
+    const backup = await app.stored();
+    for (const secret of [key, PASSWORD, ...Object.values(LOGIN)]) assert(!backup.includes(secret), 'No plaintext in storage');
+    await page.setViewportSize({width: 390, height: 844});
+    await button('Add item').waitFor();
+    await page.setViewportSize({width: 1280, height: 1400});
+    console.log('PASS encrypted storage and phone layout');
+
+    await app.lock();
+    await enter('Unlock password', 'wrong password here 123');
+    await button('Unlock vault').click();
+    await page.getByText(/That password doesn’t open this vault/).first().waitFor();
+    assert.equal(await app.stored(), backup);
+    await app.unlock(PASSWORD);
+    await app.lock();
+    await button('Secure key').click();
+    await app.unlock(key, 'Secure key');
+    console.log('PASS unlock: wrong password refused, password, secure key');
+
+    const other = await newVault();
+    await other.chooseBackup('Restore a backup', 'synthetic.svlt', backup);
+    await other.enter('Backup password', 'wrong password here 123');
+    await other.button('Unlock backup').click();
+    await other.page.getByText(/That password doesn’t open this backup/).first().waitFor();
+    await other.enter('Backup password', PASSWORD);
+    await other.button('Unlock backup').click();
+    await other.vaultOpen();
+    await other.button(new RegExp('^' + LOGIN.title)).waitFor();
+    const restored = await other.stored(), vaultId = text => JSON.parse(JSON.parse(text).vault).vaultId;
+    assert.notEqual(restored, backup);
+    assert.equal(vaultId(restored), vaultId(backup));
+    await other.lock();
+    const damaged = JSON.parse(backup), inner = JSON.parse(damaged.vault), bytes = Buffer.from(inner.ciphertext, 'base64');
+    bytes[0] ^= 1;
+    inner.ciphertext = bytes.toString('base64');
+    damaged.vault = JSON.stringify(inner);
+    await other.chooseBackup('Restore a backup', 'damaged.svlt', JSON.stringify(damaged));
+    await other.enter('Backup password', PASSWORD);
+    await other.button('Unlock backup').click();
+    await other.page.getByText(/That password doesn’t open this backup/).first().waitFor();
+    assert.equal(await other.stored(), restored);
+    await other.context.close();
+    console.log('PASS restore: retry after a wrong password, damaged file changes nothing');
+
+    const service = await cloud(), phone = await newVault(service);
+    await phone.chooseBackup('Restore a backup', 'synthetic.svlt.json', backup);
+    await phone.enter('Backup password', PASSWORD);
+    await phone.button('Unlock backup').click();
+    await phone.vaultOpen();
+    await phone.open('Backups');
+    await phone.button('Turn on').click();
+    await phone.enter('Backup code', 'WRONG'.repeat(4));
+    await phone.dialog().getByRole('button', {name: 'Turn on', exact: true}).click();
+    await phone.page.getByText(/That code was not accepted/).first().waitFor();
+    assert.match(problems.pop(), /^401 /);
+    assert.deepEqual(service.texts(), []);
+    await phone.enter('Backup code', 'synt hetic-codef ortest');
+    await phone.dialog().getByRole('button', {name: 'Turn on', exact: true}).click();
+    await phone.page.getByText('Cloud backup is on.').first().waitFor();
+    await until(async () => service.texts().at(-1) === await phone.stored(), 'The newest version is in the cloud');
+    for (const text of service.texts()) {
+      for (const secret of [key, PASSWORD, service.code, ...Object.values(LOGIN)]) assert(!text.includes(secret), 'Cloud copies are encrypted');
+    }
+    await phone.context.close();
+    const fresh = await newVault(service);
+    await fresh.button('Restore from the cloud').click();
+    await fresh.enter('Backup code', service.code);
+    await fresh.button('Show copies').click();
+    await fresh.button(/ · .*KB/).first().click();
+    await fresh.enter('Backup password', PASSWORD);
+    await fresh.button('Unlock backup').click();
+    await fresh.vaultOpen();
+    await fresh.button(new RegExp('^' + LOGIN.title)).waitFor();
+    await until(async () => service.texts().at(-1) === await fresh.stored(), 'Cloud backup continues after restoring');
+    await fresh.open('Backups');
+    await fresh.button('Delete older copies').click();
+    await fresh.dialog().getByRole('button', {name: 'Delete older copies', exact: true}).click();
+    await fresh.page.getByText('Older cloud copies deleted.').first().waitFor();
+    assert.deepEqual(service.texts(), [await fresh.stored()]);
+    await fresh.context.close();
+    console.log('PASS cloud: wrong code refused, encrypted copies, restore on a new device, cleanup');
+
+    // The backup helper stores ciphertext only, keeps three copies, and reads them.
+    const copies = await page.evaluate(async () => {
+      await new Promise(done => { indexedDB.deleteDatabase('spar-backups-v1').onsuccess = done; });
+      for (let i = 0; i < 9; i++) await window.sparBackupWrite('browser-storage', 'encrypted-test-' + i, 'a'.repeat(32));
+      const names = JSON.parse(await window.sparBackupList('a'.repeat(32)));
+      return {count: names.length, first: await window.sparBackupRead(names[0])};
+    });
+    assert.equal(copies.count, 3);
+    assert(copies.first.startsWith('encrypted-test-'));
+
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+    const cached = await page.evaluate(async () => {
+      const names = (await caches.keys()).filter(name => name.startsWith('spar-static-'));
+      const requests = await Promise.all(names.map(async name => (await caches.open(name)).keys()));
+      return {names, urls: requests.flat().map(request => request.url)};
+    });
+    assert.equal(cached.names.length, 1);
+    assert.notEqual(cached.names[0], 'spar-static-dev', 'Build was prepared for hosting');
+    assert(cached.urls.every(item => item.startsWith(url) && !/\.(svlt|svx)$|\?/.test(item)), 'Only public files cached');
+    await app.context.setOffline(true);
+    await page.reload();
+    await app.semantics();
+    await app.unlock(PASSWORD);
+    console.log('PASS browser copies and offline reload');
+
+    assert.deepEqual(problems, []);
+    console.log('PASS no external requests, missing files or browser errors');
+  } finally {
+    await browser.close();
+    server?.kill();
+  }
+};
+
+// Page contents are not logged, so a failure cannot leak a key or password.
+main().catch(error => {
+  console.error('Web check failed:', error.message.split('\n').slice(0, 4).join('\n'));
+  process.exitCode = 1;
+});

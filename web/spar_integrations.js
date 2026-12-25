@@ -39,6 +39,53 @@ window.sparBackupChoose=async()=>{
   }
   return 'browser-storage'; // UI requires an explicit warning and manual export.
 };
+// Updates come from the site itself. version.json is never cached.
+window.sparUpdateCheck=async()=>{
+  const response=await fetch('version.json',{cache:'no-store'});
+  if(!response.ok)throw Error('Version unavailable');
+  const {version,build_number:build}=await response.json();
+  if(!/^[0-9.]+$/.test(version)||!/^[0-9]+$/.test(build))throw Error('Version unavailable');
+  return version+'+'+build;
+};
+window.sparUpdateApply=async()=>{
+  const registration=await navigator.serviceWorker?.getRegistration();
+  if(registration){
+    await registration.update();
+    const worker=registration.installing||registration.waiting;
+    // Reloading earlier would open the old version from the cache again.
+    if(worker)await new Promise((done,failed)=>{
+      const check=()=>{if(worker.state==='activated')done();else if(worker.state==='redundant')failed(Error('Update failed'));};
+      worker.addEventListener('statechange',check);check();
+    });
+  }
+  location.reload();
+};
+// Copies in the owner's Cloudflare storage, see hosting/worker.mjs. Only hosts
+// that have it say so in host.json.
+const cloudRequest=async(code,path='',options={})=>{
+  if(!/^[A-Z2-7]{20}$/.test(code))throw Error('Invalid backup code');
+  const response=await fetch('backup/'+path,{...options,cache:'no-store',headers:{authorization:'Bearer '+code}});
+  if(!response.ok&&response.status!==401)throw Error('Cloud backup unavailable');
+  return response;
+};
+// Asked while the app still loads, so the first page does not move later.
+const cloudSupport=typeof fetch!=='function'?Promise.resolve(false):fetch('host.json',{cache:'no-store'})
+  .then(response=>response.json()).then(host=>host.cloudBackup===true).catch(()=>false);
+window.sparCloudAvailable=()=>cloudSupport;
+window.sparCloudList=async(code)=>{
+  const response=await cloudRequest(code);
+  return response.status===401?'denied':JSON.stringify((await response.json()).copies);
+};
+window.sparCloudRead=async(code,name)=>{
+  if(!/^[a-f0-9]{32}\/[0-9]{13}-[0-9]{1,16}\.svlt$/.test(name))throw Error('Invalid copy');
+  const response=await cloudRequest(code,name);
+  if(!response.ok)throw Error('Cloud backup unavailable');
+  return response.text();
+};
+window.sparCloudTrim=async(code,id)=>{
+  if(!/^[a-f0-9]{32}$/.test(id)||!(await cloudRequest(code,id,{method:'DELETE'})).ok)throw Error('Cloud backup unavailable');
+};
+const BROWSER_COPIES=3; // They share the vault's own storage, so more would only fill it.
 let sparLastBackupTs=0;
 window.sparBackupWrite=async(directory,snapshot,id)=>{
   if(!/^[a-f0-9]{32}$/.test(id)||typeof snapshot!=='string'||snapshot.length>33554432)throw Error('Invalid encrypted backup');
@@ -66,15 +113,19 @@ window.sparBackupWrite=async(directory,snapshot,id)=>{
         if(keys.length>0){
           const latestReq=s.get(keys[0]);
           latestReq.onsuccess=()=>{
-            if(latestReq.result===snapshot){keys.slice(7).forEach(k=>s.delete(k));return;}
+            if(latestReq.result===snapshot){keys.slice(BROWSER_COPIES).forEach(k=>s.delete(k));return;}
             s.put(snapshot,name);
-            [name,...keys].sort().reverse().slice(7).forEach(k=>s.delete(k));
+            [name,...keys].sort().reverse().slice(BROWSER_COPIES).forEach(k=>s.delete(k));
           };
         }else{
           s.put(snapshot,name);
         }
       };
     });
+  }else if(directory.startsWith('cloud:')){
+    if(!(await cloudRequest(directory.slice(6),id,{method:'PUT',body:snapshot})).ok)throw Error('Cloud backup unavailable');
+    // The cloud copy is safe now, so this browser does not need its own.
+    await backupTx('copies','readwrite',(s)=>{const r=s.getAllKeys();r.onsuccess=()=>r.result.filter(k=>typeof k==='string'&&k.startsWith(prefix)).forEach(k=>s.delete(k));});
   }else throw Error('Choose a backup location first');
 };
 window.sparBackupList=async(id)=>{

@@ -51,7 +51,10 @@ class TotpConfig {
     final counter = now.toUtc().millisecondsSinceEpoch ~/ 1000 ~/ period;
     if (counter < 0) throw const FormatException('Invalid clock.');
     final message = Uint8List(8);
-    ByteData.sublistView(message).setUint64(0, counter, Endian.big);
+    // Two 32-bit writes: setUint64 is unsupported when compiled to JavaScript.
+    ByteData.sublistView(message)
+      ..setUint32(0, counter ~/ 0x100000000, Endian.big)
+      ..setUint32(4, counter % 0x100000000, Endian.big);
     final key =
         SecretKeyData(Uint8List.fromList(secret), overwriteWhenDestroyed: true);
     try {

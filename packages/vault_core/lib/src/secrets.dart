@@ -30,10 +30,10 @@ class MasterKey {
       );
 
   factory MasterKey.parse(String text) {
-    if (text.length > 256) throw const FormatException('Invalid master key.');
+    if (text.length > 256) throw const FormatException('Invalid secure key.');
     final normalized = text.replaceAll(RegExp(r'[\s-]'), '').toLowerCase();
     if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(normalized)) {
-      throw const FormatException('Enter the full 64-character master key.');
+      throw const FormatException('Enter all 64 characters of the secure key.');
     }
     return MasterKey._(SecretKeyData(
       Uint8List.fromList(List.generate(32,

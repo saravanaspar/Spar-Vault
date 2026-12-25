@@ -18,6 +18,7 @@ class MainActivity : FlutterActivity() {
     private val deviceLock by lazy { BiometricKey(this, true) }
     private val qr by lazy { AndroidQr(this) }
     private val nearby by lazy { AndroidNearby(this) }
+    private val updater by lazy { AppUpdater(this) }
     private var networkResult: MethodChannel.Result?=null
     private var directoryResult: MethodChannel.Result?=null
     private var autofillResult: MethodChannel.Result?=null
@@ -36,6 +37,7 @@ class MainActivity : FlutterActivity() {
                     "biometricEnabled"->result.success(biometric.enabled(call.argument<String>("vaultId")?:""))
                     "deviceSecurityStatus"->result.success(mapOf("biometric" to biometric.status(),"screenLock" to deviceLock.status(),"autofillSupported" to autofillSupported(),"autofillSelected" to autofillSelected()))
                     "deviceName"->result.success(deviceName())
+                    "installUpdate"->updater.install(call.argument<String>("path")?:"",result)
                     "installedApps"->result.success(installedApps())
                     "scanTotpQr"->qr.scan(false,result)
                     "readTotpQrImage"->qr.scan(true,result)
@@ -167,5 +169,5 @@ class MainActivity : FlutterActivity() {
         catch(e:Exception){try{DocumentsContract.deleteDocument(contentResolver,created)}catch(_:Exception){};throw e}
         prune(listBackups())
     }
-    override fun onDestroy(){nearby.stop();qr.dispose();biometric.dispose();deviceLock.dispose();AutofillCache.clear();directoryResult?.success(null);directoryResult=null;networkResult?.success(false);networkResult=null;autofillResult?.success(false);autofillResult=null;setupResult?.success(false);setupResult=null;super.onDestroy()}
+    override fun onDestroy(){nearby.stop();updater.dispose();qr.dispose();biometric.dispose();deviceLock.dispose();AutofillCache.clear();directoryResult?.success(null);directoryResult=null;networkResult?.success(false);networkResult=null;autofillResult?.success(false);autofillResult=null;setupResult?.success(false);setupResult=null;super.onDestroy()}
 }

@@ -1,13 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:vault_core/vault_core.dart';
 
 import '../features/files.dart';
 import '../platform/integrations.dart';
-import 'widgets.dart';
 import 'app_picker.dart';
+import 'format.dart';
+import 'widgets.dart';
 
 class EntryEditor extends StatefulWidget {
   const EntryEditor({
@@ -79,6 +81,50 @@ class _EntryEditorState extends State<EntryEditor>
     }
   }
 
+  bool get changed {
+    final old = widget.entry;
+    return title.text != (old?.title ?? '') ||
+        username.text != (old?.username ?? '') ||
+        password.text != (old?.password ?? '') ||
+        url.text != (old?.url ?? '') ||
+        notes.text != (old?.notes ?? '') ||
+        totp.text != (old?.totp ?? '') ||
+        package.text != (old?.androidPackage ?? '') ||
+        favorite != (old?.favorite ?? false) ||
+        !listEquals(
+          attachments.map((a) => a.id).toList(),
+          (old?.attachments ?? []).map((a) => a.id).toList(),
+        ) ||
+        !listEquals(certs, old?.androidCertificates ?? const []);
+  }
+
+  /// Cancel, Esc, Back and a click outside all end here.
+  Future<void> close() async {
+    widget.touch();
+    if (changed) {
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Discard your changes?'),
+          content: const Text('What you typed here has not been saved.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              style: TextButton.styleFrom(foregroundColor: dangerColor),
+              child: const Text('Discard'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Keep editing'),
+            ),
+          ],
+        ),
+      );
+      if (discard != true) return;
+    }
+    if (mounted) Navigator.pop(context);
+  }
+
   void sectionChanged() {
     final next = sectionKinds[sections.index];
     if (section == next) return;
@@ -123,8 +169,12 @@ class _EntryEditorState extends State<EntryEditor>
     int lines = 1,
     IconData? prefixIcon,
     Widget? suffixIcon,
+    String? helperText,
+    TextInputType? keyboardType,
+    bool revealable = false,
+    bool autofocus = false,
   }) => Padding(
-    padding: const EdgeInsets.only(bottom: 12),
+    padding: const EdgeInsets.only(bottom: 14),
     child: VField(
       controller: c,
       label: label,
@@ -133,8 +183,13 @@ class _EntryEditorState extends State<EntryEditor>
       touch: widget.touch,
       prefixIcon: prefixIcon,
       suffixIcon: suffixIcon,
+      helperText: helperText,
+      keyboardType: keyboardType,
+      revealable: revealable,
+      autofocus: autofocus,
     ),
   );
+
   Future<void> attach() async {
     widget.touch();
     setState(() {
@@ -143,23 +198,29 @@ class _EntryEditorState extends State<EntryEditor>
     });
     try {
       if (attachments.length >= 10) {
-        throw const FormatException('Maximum ten attachments per item.');
+        throw const FormatException('An item can hold ten files.');
       }
       final name = TextEditingController();
       try {
-        final bytes = await pickBytes(
+        final picked = await pickNamedBytes(
           limit: maxAttachmentBytes,
-          title: 'Choose attachment (maximum 2 MiB)',
+          title: 'Choose a file (2 MB at most)',
         );
-        if (bytes == null || !mounted) return;
+        if (picked == null) return;
+        final bytes = picked.bytes;
+        if (!mounted) {
+          bytes.fillRange(0, bytes.length, 0);
+          return;
+        }
+        name.text = picked.name;
         try {
           final n = await showDialog<String>(
             context: context,
             builder: (_) => AlertDialog(
-              title: dialogTitle('Attachment filename', Icons.attach_file),
+              title: dialogTitle('Name this file', Icons.attach_file_rounded),
               content: VField(
                 controller: name,
-                label: 'Filename to save later',
+                label: 'File name',
                 touch: widget.touch,
               ),
               actions: [
@@ -169,7 +230,7 @@ class _EntryEditorState extends State<EntryEditor>
                 ),
                 FilledButton(
                   onPressed: () => Navigator.pop(context, name.text.trim()),
-                  child: const Text('Attach'),
+                  child: const Text('Add file'),
                 ),
               ],
             ),
@@ -190,7 +251,7 @@ class _EntryEditorState extends State<EntryEditor>
     } on FormatException catch (e) {
       if (mounted) showError(e.message, 3);
     } catch (_) {
-      if (mounted) showError('Could not read the attachment.', 3);
+      if (mounted) showError('That file could not be read.', 3);
     } finally {
       if (mounted) setState(() => working = false);
     }
@@ -199,7 +260,7 @@ class _EntryEditorState extends State<EntryEditor>
   void save() {
     widget.touch();
     if (title.text.trim().isEmpty) {
-      showError('Enter a title for this item.', 0);
+      showError('Give this item a title.', 0);
       return;
     }
     if (totp.text.trim().isNotEmpty) {
@@ -219,7 +280,7 @@ class _EntryEditorState extends State<EntryEditor>
         title: title.text.trim(),
         username: username.text,
         password: password.text,
-        url: url.text.trim(),
+        url: normalizeWebsite(url.text),
         notes: notes.text,
         totp: totp.text.trim(),
         favorite: favorite,
@@ -307,7 +368,7 @@ class _EntryEditorState extends State<EntryEditor>
           .toList();
       if (accounts.length != 1) {
         throw const FormatException(
-          'For multiple accounts, use Codes → Import from Google Authenticator.',
+          'This QR holds several accounts. Import it from the Codes page instead.',
         );
       }
       setState(() => totp.text = accounts.single.uri);
@@ -327,143 +388,162 @@ class _EntryEditorState extends State<EntryEditor>
 
   List<Widget> sectionFields() => switch (section) {
     0 => [
-      field(title, 'Title', prefixIcon: Icons.label_outline),
+      field(
+        title,
+        'Title',
+        prefixIcon: Icons.label_outline_rounded,
+        autofocus: widget.entry == null,
+      ),
       if (kind == EntryKind.login) ...[
-        field(username, 'Email / username', prefixIcon: Icons.person_outline),
+        field(
+          username,
+          'Email / username',
+          prefixIcon: Icons.person_outline_rounded,
+          keyboardType: TextInputType.emailAddress,
+        ),
         field(
           password,
           'Password',
           secret: !passwordRevealed,
-          prefixIcon: Icons.lock_outline,
-          suffixIcon: IconButton(
-            tooltip: passwordRevealed
-                ? 'Hide password'
-                : 'Show password for 20 seconds',
-            onPressed: togglePasswordReveal,
-            icon: Icon(
-              passwordRevealed ? Icons.visibility_off : Icons.visibility,
-            ),
+          prefixIcon: Icons.lock_outline_rounded,
+          suffixIcon: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: passwordRevealed
+                    ? 'Hide password'
+                    : 'Show password for 20 seconds',
+                onPressed: togglePasswordReveal,
+                icon: Icon(
+                  passwordRevealed
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
+                  size: 20,
+                ),
+              ),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: password,
+                builder: (context, value, _) => IconButton(
+                  tooltip: 'Copy password',
+                  onPressed: value.text.isEmpty
+                      ? null
+                      : () {
+                          widget.touch();
+                          unawaited(widget.copy(value.text));
+                        },
+                  icon: const Icon(Icons.copy_rounded, size: 19),
+                ),
+              ),
+              const SizedBox(width: 4),
+            ],
           ),
         ),
         Wrap(
           spacing: 8,
           runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            TextButton.icon(
-              onPressed: () => _generatePassword(12),
-              icon: const Icon(Icons.auto_awesome),
-              label: const Text('Generate 12-char password'),
+            const Text(
+              'Generate',
+              style: TextStyle(color: dimText, fontSize: 13),
             ),
-            TextButton.icon(
-              onPressed: () => _generatePassword(20),
-              icon: const Icon(Icons.auto_awesome),
-              label: const Text('Generate 20-char password'),
-            ),
-            ValueListenableBuilder<TextEditingValue>(
-              valueListenable: password,
-              builder: (context, value, _) => OutlinedButton.icon(
-                onPressed: value.text.isEmpty
-                    ? null
-                    : () {
-                        widget.touch();
-                        unawaited(widget.copy(value.text));
-                      },
-                icon: const Icon(Icons.copy_rounded),
-                label: const Text('Copy password'),
+            for (final length in const [12, 20])
+              ActionChip(
+                tooltip: 'Generate a $length-character password',
+                label: Text('$length characters'),
+                onPressed: () => _generatePassword(length),
               ),
-            ),
           ],
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 14),
         field(
           url,
-          'Website URL (HTTPS for autofill)',
-          prefixIcon: Icons.language,
+          'Website',
+          prefixIcon: Icons.language_rounded,
+          helperText: 'Used to match this login for autofill.',
+          keyboardType: TextInputType.url,
         ),
       ] else
-        field(notes, 'Secure note', lines: 5),
-      CheckboxListTile(
-        contentPadding: EdgeInsets.zero,
+        field(notes, 'Secure note', lines: 7),
+      SettingSwitch(
+        title: 'Favorite',
         value: favorite,
         onChanged: (value) {
           widget.touch();
-          setState(() => favorite = value ?? false);
+          setState(() => favorite = value);
         },
-        title: const Text('Favorite'),
-        secondary: Icon(
-          favorite ? Icons.star_rounded : Icons.star_outline_rounded,
-          color: favorite ? accent : dimText,
-        ),
       ),
     ],
-    1 => [field(notes, 'Extra notes', lines: 5)],
+    1 => [field(notes, 'Extra notes', lines: 7)],
     2 => [
-      const InfoBox(
-        text: 'Scan an authenticator QR, choose its image, or enter a Base32 secret / otpauth URI. For a Google export with multiple accounts, use Codes → Import from Google Authenticator.',
+      InfoBox(
+        text: widget.integrations.isAndroid
+            ? 'Scan the QR code the website shows you, or enter its setup key.'
+            : 'Enter the setup key the website shows next to its QR code. Scanning needs the Android app.',
       ),
       const SizedBox(height: 16),
-      if (widget.integrations.isAndroid)
+      if (widget.integrations.isAndroid) ...[
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
             OutlinedButton.icon(
               onPressed: working ? null : () => scanTotp(false),
-              icon: const Icon(Icons.qr_code_scanner),
+              icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
               label: const Text('Scan QR'),
             ),
             OutlinedButton.icon(
               onPressed: working ? null : () => scanTotp(true),
-              icon: const Icon(Icons.image_outlined),
+              icon: const Icon(Icons.image_outlined, size: 18),
               label: const Text('Choose QR image'),
             ),
           ],
         ),
-      const SizedBox(height: 12),
-      field(totp, 'TOTP secret / otpauth URI', secret: true),
+        const SizedBox(height: 16),
+      ],
+      field(totp, 'Setup key or otpauth link', secret: true, revealable: true),
     ],
     3 => [
       const InfoBox(
-        text: 'Maximum 2 MiB per file, ten files per item, 8 MiB total per vault. Saved attachments leave the encrypted vault.',
+        text: 'Up to ten files of 2 MB each, and 8 MB across the whole vault. Files are encrypted here, but copies you save elsewhere are not.',
       ),
       const SizedBox(height: 12),
       ...attachments.map(
         (attachment) => ListTile(
           contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.insert_drive_file_outlined, color: dimText),
           title: Text(
             attachment.name,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
-          subtitle: Text(
-            '${attachment.byteLength} bytes',
-            style: const TextStyle(color: dimText, fontSize: 12),
-          ),
+          subtitle: Text(formatBytes(attachment.byteLength)),
           trailing: IconButton(
-            tooltip: 'Remove attachment',
+            tooltip: 'Remove ${attachment.name}',
             onPressed: () {
               widget.touch();
               setState(() => attachments.remove(attachment));
             },
-            icon: const Icon(Icons.delete_outline, color: dangerColor),
+            icon: const Icon(Icons.delete_outline_rounded),
           ),
         ),
       ),
-      TextButton.icon(
+      const SizedBox(height: 8),
+      OutlinedButton.icon(
         onPressed: working ? null : attach,
-        icon: const Icon(Icons.attach_file),
-        label: Text(working ? 'Reading attachment…' : 'Add attachment'),
+        icon: const Icon(Icons.attach_file_rounded, size: 18),
+        label: Text(working ? 'Reading file…' : 'Add a file'),
       ),
     ],
     _ => [
       const InfoBox(
-        text: 'Optional Android autofill binding for an installed app.',
+        text: 'Choose the Android app that may receive this login. You approve every fill.',
       ),
       const SizedBox(height: 16),
       if (package.text.isNotEmpty)
         ListTile(
           contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.android),
+          leading: const Icon(Icons.android_rounded, color: dimText),
           title: Text(appName ?? 'Selected Android app'),
           subtitle: Text(
             appName == null
@@ -479,372 +559,149 @@ class _EntryEditorState extends State<EntryEditor>
                     appName = null;
                     certs = [];
                   }),
-            icon: const Icon(Icons.close),
+            icon: const Icon(Icons.close_rounded),
           ),
         ),
       OutlinedButton.icon(
         onPressed: working ? null : chooseApp,
-        icon: const Icon(Icons.apps),
+        icon: const Icon(Icons.apps_rounded, size: 18),
         label: Text(working ? 'Verifying app…' : 'Choose installed app'),
       ),
-      const SizedBox(height: 8),
-      Text(
-        certs.isEmpty
-            ? 'Choose an app to use this login with Android autofill.'
-            : 'App verified. This login can be used for autofill.',
-        style: TextStyle(
-          color: certs.isEmpty ? dimText : successColor,
-          fontSize: 13,
+      if (certs.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        const InfoBox(
+          icon: Icons.check_circle_outline_rounded,
+          color: successColor,
+          text: 'App verified. This login can be used for autofill.',
         ),
-      ),
+      ],
     ],
   };
 
   @override
-  Widget build(BuildContext context) => Dialog(
-    insetPadding: const EdgeInsets.all(16),
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 620, maxHeight: 680),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final header = Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
-            child: dialogTitle(
-              widget.entry == null
-                  ? (kind == EntryKind.note ? 'Add secure note' : 'Add login')
-                  : 'Edit item',
-              widget.entry == null
-                  ? Icons.add_circle_outline
-                  : Icons.edit_outlined,
-            ),
-          );
-          final tabs = TabBar(
-            controller: sections,
-            isScrollable: true,
-            tabAlignment: TabAlignment.start,
-            labelColor: accent,
-            unselectedLabelColor: dimText,
-            indicatorColor: accent,
-            onTap: (_) => widget.touch(),
-            tabs: [
-              Tab(text: kind == EntryKind.login ? 'Login' : 'Note'),
-              if (kind == EntryKind.login) const Tab(text: 'Extra notes'),
-              const Tab(text: '2FA'),
-              Tab(text: 'Files (${attachments.length})'),
-              if (widget.integrations.isAndroid && kind == EntryKind.login)
-                const Tab(text: 'Autofill'),
-            ],
-          );
-          final content = Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (error != null) ...[
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: dangerColor.withAlpha(20),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: dangerColor.withAlpha(50)),
-                    ),
+  Widget build(BuildContext context) => PopScope(
+    canPop: false,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) unawaited(close());
+    },
+    child: Dialog(
+      insetPadding: const EdgeInsets.all(16),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560, maxHeight: 640),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final header = Padding(
+              padding: const EdgeInsets.fromLTRB(24, 16, 12, 4),
+              child: Row(
+                children: [
+                  Expanded(
                     child: Text(
-                      error!,
-                      style: const TextStyle(color: Color(0xFFFFB4AB)),
+                      widget.entry != null
+                          ? 'Edit item'
+                          : kind == EntryKind.note
+                          ? 'Add secure note'
+                          : 'Add login',
+                      style: Theme.of(context).dialogTheme.titleTextStyle,
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  IconButton(
+                    tooltip: 'Close editor',
+                    onPressed: close,
+                    icon: const Icon(Icons.close_rounded),
+                  ),
                 ],
-                ...sectionFields(),
-              ],
-            ),
-          );
-          final actions = Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-            child: OverflowBar(
-              alignment: MainAxisAlignment.end,
-              spacing: 8,
-              overflowSpacing: 8,
-              children: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  onPressed: working ? null : save,
-                  child: const Text('Save item'),
-                ),
-              ],
-            ),
-          );
-          // On short screens or with a large keyboard, let the entire dialog
-          // scroll so that the tabs and Save button remain reachable.
-          if (constraints.maxHeight < 360 ||
-              MediaQuery.textScalerOf(context).scale(14) > 21) {
-            return SingleChildScrollView(
-              controller: scroll,
-              primary: false,
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [header, tabs, content, actions],
               ),
             );
-          }
-          return Column(
-            children: [
-              header,
-              tabs,
-              Expanded(
-                child: SingleChildScrollView(
-                  key: ValueKey(section),
-                  controller: scroll,
-                  primary: false,
-                  keyboardDismissBehavior:
-                      ScrollViewKeyboardDismissBehavior.onDrag,
-                  child: content,
+            final tabs = TabBar(
+              controller: sections,
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              onTap: (_) => widget.touch(),
+              tabs: [
+                Tab(text: kind == EntryKind.login ? 'Login' : 'Note'),
+                if (kind == EntryKind.login) const Tab(text: 'Extra notes'),
+                const Tab(text: '2FA'),
+                Tab(
+                  text: attachments.isEmpty
+                      ? 'Files'
+                      : 'Files (${attachments.length})',
                 ),
-              ),
-              actions,
-            ],
-          );
-        },
-      ),
-    ),
-  );
-}
-
-class EntryDetails extends StatefulWidget {
-  const EntryDetails({
-    super.key,
-    required this.entry,
-    required this.touch,
-    required this.copy,
-    required this.save,
-    required this.edit,
-    required this.remove,
-  });
-  final VaultEntry entry;
-  final VoidCallback touch, edit;
-  final Future<void> Function(String) copy;
-  final Future<void> Function(VaultAttachment) save;
-  final Future<void> Function() remove;
-  @override
-  State<EntryDetails> createState() => _EntryDetailsState();
-}
-
-class _EntryDetailsState extends State<EntryDetails> {
-  bool revealed = false, history = false;
-  Timer? timer;
-  void reveal() {
-    widget.touch();
-    setState(() => revealed = !revealed);
-    timer?.cancel();
-    if (revealed) {
-      timer = Timer(const Duration(seconds: 20), () {
-        if (mounted) setState(() => revealed = false);
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    timer?.cancel();
-    super.dispose();
-  }
-
-  Widget copyRow(String label, String text, {bool secret = false}) => Container(
-    margin: const EdgeInsets.only(bottom: 2),
-    child: ListTile(
-      contentPadding: EdgeInsets.zero,
-      title: Text(
-        label,
-        style: const TextStyle(
-          fontSize: 12,
-          color: dimText,
-          letterSpacing: 0.5,
-        ),
-      ),
-      subtitle: Padding(
-        padding: const EdgeInsets.only(top: 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              secret && !revealed ? '••••••••••••' : text,
-              style: const TextStyle(fontSize: 15),
-            ),
-            if (secret)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: OutlinedButton.icon(
-                  onPressed: () {
-                    widget.touch();
-                    unawaited(widget.copy(text));
-                  },
-                  icon: const Icon(Icons.copy_rounded),
-                  label: const Text('Copy password'),
-                ),
-              ),
-          ],
-        ),
-      ),
-      trailing: secret
-          ? IconButton(
-              tooltip: revealed
-                  ? 'Hide password'
-                  : 'Show password for 20 seconds',
-              onPressed: reveal,
-              icon: Icon(
-                revealed ? Icons.visibility_off : Icons.visibility,
-                color: dimText,
-              ),
-            )
-          : IconButton(
-              tooltip: 'Copy $label',
-              onPressed: () {
-                widget.touch();
-                unawaited(widget.copy(text));
-              },
-              icon: const Icon(Icons.copy),
-            ),
-    ),
-  );
-  @override
-  Widget build(BuildContext context) {
-    final e = widget.entry;
-    return AlertDialog(
-      title: dialogTitle(
-        e.title,
-        e.kind == EntryKind.note ? Icons.notes_outlined : Icons.key_outlined,
-        color: e.kind == EntryKind.note ? noteColor : accent,
-      ),
-      content: SizedBox(
-        width: 540,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (e.username.isNotEmpty) copyRow('Username', e.username),
-              if (e.password.isNotEmpty)
-                copyRow('Password', e.password, secret: true),
-              if (e.url.isNotEmpty) copyRow('Website', e.url),
-              if (e.notes.isNotEmpty) copyRow('Notes', e.notes),
-              if (e.totp.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                OtpCard(entry: e, copy: widget.copy),
+                if (widget.integrations.isAndroid && kind == EntryKind.login)
+                  const Tab(text: 'Autofill'),
               ],
-              if (e.attachments.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Text(
-                      'Attachments',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: dimText,
-                        letterSpacing: 0.5,
+            );
+            final content = Padding(
+              padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (error != null) ...[
+                    Semantics(
+                      liveRegion: true,
+                      child: InfoBox(
+                        icon: Icons.error_outline_rounded,
+                        color: dangerColor,
+                        text: error!,
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: surface,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: const Text(
-                        'exporting saves plaintext',
-                        style: TextStyle(fontSize: 11, color: dimText),
-                      ),
-                    ),
+                    const SizedBox(height: 16),
                   ],
+                  ...sectionFields(),
+                ],
+              ),
+            );
+            final actions = Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 24, 16),
+              child: OverflowBar(
+                alignment: MainAxisAlignment.end,
+                spacing: 8,
+                overflowSpacing: 8,
+                children: [
+                  TextButton(onPressed: close, child: const Text('Cancel')),
+                  FilledButton(
+                    onPressed: working ? null : save,
+                    child: const Text('Save item'),
+                  ),
+                ],
+              ),
+            );
+            // On short screens or with a large keyboard, let the entire dialog
+            // scroll so that the tabs and Save button remain reachable.
+            if (constraints.maxHeight < 360 ||
+                MediaQuery.textScalerOf(context).scale(14) > 21) {
+              return SingleChildScrollView(
+                controller: scroll,
+                primary: false,
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [header, tabs, content, actions],
                 ),
-                ...e.attachments.map(
-                  (a) => ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(a.name),
-                    subtitle: Text(
-                      '${a.byteLength} bytes',
-                      style: const TextStyle(color: dimText, fontSize: 12),
-                    ),
-                    trailing: IconButton(
-                      tooltip: 'Save attachment',
-                      onPressed: () => widget.save(a),
-                      icon: const Icon(Icons.download),
-                    ),
+              );
+            }
+            return Column(
+              children: [
+                header,
+                tabs,
+                Expanded(
+                  child: SingleChildScrollView(
+                    key: ValueKey(section),
+                    controller: scroll,
+                    primary: false,
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    child: content,
                   ),
                 ),
+                actions,
               ],
-              if (e.history.isNotEmpty)
-                ExpansionTile(
-                  title: Text('Password history (${e.history.length})'),
-                  leading: const Icon(Icons.history, size: 20, color: dimText),
-                  onExpansionChanged: (v) => setState(() => history = v),
-                  children: history
-                      ? e.history
-                            .map(
-                              (v) => ListTile(
-                                title: Text(
-                                  v.changedAt.toLocal().toString(),
-                                  style: const TextStyle(fontSize: 13),
-                                ),
-                                subtitle: const Text(
-                                  'Previous password • copy only',
-                                  style: TextStyle(
-                                    color: dimText,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                                trailing: IconButton(
-                                  tooltip: 'Copy previous password',
-                                  onPressed: () => widget.copy(v.password),
-                                  icon: const Icon(Icons.copy, size: 18),
-                                ),
-                              ),
-                            )
-                            .toList()
-                      : [],
-                ),
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: surface,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  'Updated ${e.updatedAt.toLocal()}',
-                  style: const TextStyle(fontSize: 12, color: dimText),
-                ),
-              ),
-            ],
-          ),
+            );
+          },
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: widget.remove,
-          child: const Text('Delete', style: TextStyle(color: dangerColor)),
-        ),
-        FilledButton.icon(
-          onPressed: widget.edit,
-          icon: const Icon(Icons.edit_outlined),
-          label: const Text('Edit item'),
-        ),
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
-        ),
-      ],
-    );
-  }
+    ),
+  );
 }

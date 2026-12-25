@@ -3,9 +3,9 @@
   "short_name": "Spar",
   "start_url": ".",
   "display": "standalone",
-  "background_color": "#12141B",
-  "theme_color": "#12141B",
-  "description": "A local-first encrypted password vault.",
+  "background_color": "#0E1018",
+  "theme_color": "#0E1018",
+  "description": "Passwords, notes and authenticator codes, encrypted on your own device.",
   "prefer_related_applications": false,
   "icons": [
     {

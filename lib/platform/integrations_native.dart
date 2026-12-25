@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:vault_core/vault_core.dart';
 
 import '../features/files.dart';
+import 'cloud_copy.dart';
 import 'device_security.dart';
 import 'system_lock_native.dart';
 import 'installed_app.dart';
@@ -86,6 +87,17 @@ class PlatformIntegrations {
   Future<String> readBackupCopy(String name) async =>
       throw const FormatException('Select the backup using the file picker.');
   static const channel = MethodChannel('spar/integrations');
+
+  /// Cloud copies belong to a self-hosted web vault.
+  Future<bool> cloudAvailable() async => false;
+  Future<List<CloudCopy>?> cloudCopies(String code) async => null;
+  Future<String> readCloudCopy(String code, String name) async =>
+      throw const FormatException('Cloud copies need the web vault.');
+  Future<void> trimCloudCopies(String code, String id) async {}
+
+  /// Only browsers evict stored data; native files need no such request.
+  Future<bool?> storageProtected() async => null;
+  Future<bool> protectStorage() async => true;
   bool get isAndroid => Platform.isAndroid;
   bool get isDesktop =>
       Platform.isLinux || Platform.isWindows || Platform.isMacOS;

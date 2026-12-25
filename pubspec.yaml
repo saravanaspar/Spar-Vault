@@ -1,7 +1,7 @@
 name: spar_vault
 description: Spar Vault, a local-first password vault with a nonrecoverable random master key.
 publish_to: none
-version: 0.2.8+11
+version: 0.2.9+12
 environment:
   sdk: '>=3.13.0 <4.0.0'
 dependencies:
@@ -27,15 +27,15 @@ flutter:
     - third_party/licenses/
   fonts:
     # CanvasKit requires a registered Roboto fallback. Alias our bundled
-    # DejaVu font so both debug and release builds avoid a network font fetch.
+    # Inter font so both debug and release builds avoid a network font fetch.
     - family: Roboto
       fonts:
-        - asset: assets/fonts/DejaVuSans.ttf
+        - asset: assets/fonts/Inter-Regular.ttf
     - family: LocalSans
       fonts:
-        - asset: assets/fonts/DejaVuSans.ttf
-        - asset: assets/fonts/DejaVuSans-Bold.ttf
-          weight: 700
+        - asset: assets/fonts/Inter-Regular.ttf
+        - asset: assets/fonts/Inter-SemiBold.ttf
+          weight: 600
     - family: LocalMono
       fonts:
         - asset: assets/fonts/DejaVuSansMono.ttf

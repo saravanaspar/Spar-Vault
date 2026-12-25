@@ -1,1 +1,30 @@
-<!doctype html><html><head><meta charset="utf-8"><title>Spar Vault integration</title><link rel="stylesheet" href="style.css"></head><body><h2>Spar Vault integration</h2><p>Extension ID: <code id="id"></code></p><p>Put this ID in Spar Vault → Settings → Autofill.</p><label>Connection <select id="mode"><option value="native">Desktop app (Linux / Windows)</option><option value="web">Open web vault tab</option></select></label><label>Web vault URL <input id="url" type="url" placeholder="https://your-vault.example/"></label><button id="save">Save connection</button><p id="status"></p><p>Web mode grants access only to your selected vault origin. Fill requests use the current login tab and require approval. No passwords are stored in this extension.</p><script src="options.js"></script></body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spar Vault options</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h1>Spar Vault options</h1>
+  <p>Passwords are never stored in this extension.</p>
+  <label>Extension ID <code id="id"></code></label>
+  <p>Copy this ID into Spar Vault, under Settings, Autofill.</p>
+  <label>Connect to
+    <select id="mode">
+      <option value="native">Desktop app (Linux or Windows)</option>
+      <option value="web">Spar Vault in a browser tab</option>
+    </select>
+  </label>
+  <div id="web" hidden>
+    <label>Address of your web vault
+      <input id="url" type="url" placeholder="https://your-vault.example/" spellcheck="false">
+    </label>
+    <p>Your browser will ask for access to this address only.</p>
+  </div>
+  <button id="save">Save</button>
+  <p id="status" role="status"></p>
+  <script src="options.js"></script>
+</body>
+</html>

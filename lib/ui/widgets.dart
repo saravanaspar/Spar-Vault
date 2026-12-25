@@ -1,118 +1,53 @@
 import 'dart:async';
 
-import '../features/files.dart';
-
 import 'package:flutter/material.dart';
 import 'package:vault_core/vault_core.dart';
 
-import '../app/vault_controller.dart';
+import 'theme.dart';
 
-// ─── Design system palette ───────────────────────────────────────────────────
+export 'theme.dart';
 
-const ink = Color(0xFF0E1018);
-const panel = Color(0xFF1A1D28);
-const accent = Color(0xFFE0BB83);
-const surface = Color(0xFF222636);
-const surfaceHover = Color(0xFF2A2F3F);
-const borderSubtle = Color(0xFF2E3245);
-const dimText = Color(0xFF717896);
-const successColor = Color(0xFF34D399);
-const warningColor = Color(0xFFFBBF24);
-const dangerColor = Color(0xFFEF4444);
-const accentDim = Color(0x28E0BB83);
-const noteColor = Color(0xFF8B9CF7);
+/// Icon and title shared by every dialog.
+Widget dialogTitle(String text, IconData icon, {Color? color}) => Row(
+  children: [
+    Icon(icon, color: color ?? accent, size: 24),
+    const SizedBox(width: 12),
+    Expanded(child: Text(text)),
+  ],
+);
 
-// ─── Dialog title helper ─────────────────────────────────────────────────────
-
-Widget dialogTitle(String text, IconData icon, {Color? color}) {
-  final c = color ?? accent;
-  return Row(
-    children: [
-      Container(
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: c.withAlpha(25),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Icon(icon, color: c, size: 22),
-      ),
-      const SizedBox(width: 14),
-      Flexible(child: Text(text)),
-    ],
-  );
-}
-
-// ─── Breathing shield animation ──────────────────────────────────────────────
-
-class BreathingShield extends StatefulWidget {
-  const BreathingShield({super.key, this.size = 64});
+/// The app icon on a soft, still glow.
+class BrandMark extends StatelessWidget {
+  const BrandMark({super.key, this.size = 64});
   final double size;
   @override
-  State<BreathingShield> createState() => _BreathingShieldState();
-}
-
-class _BreathingShieldState extends State<BreathingShield>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2400),
-    );
-    if (!WidgetsBinding.instance.runtimeType.toString().contains('Test')) {
-      _ctrl.repeat(reverse: true);
-    }
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: _ctrl,
-    builder: (_, __) {
-      final t = _ctrl.value;
-      return Container(
-        padding: const EdgeInsets.all(24),
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          boxShadow: [
-            BoxShadow(
-              color: accent.withAlpha((35 * t).round()),
-              blurRadius: 40 + 30 * t,
-              spreadRadius: 6 * t,
-            ),
-          ],
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(widget.size * 0.22),
-          child: Image.asset(
-            'assets/branding/app_icon.png',
-            width: widget.size,
-            height: widget.size,
-          ),
-        ),
-      );
-    },
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(size * 0.22),
+    child: Image.asset(
+      'assets/branding/app_icon.png',
+      width: size,
+      height: size,
+      excludeFromSemantics: true,
+    ),
   );
 }
 
-// ─── Reusable text field ─────────────────────────────────────────────────────
-
-class VField extends StatelessWidget {
+/// Text field with inline errors. Secret fields can offer a timed reveal.
+class VField extends StatefulWidget {
   const VField({
     super.key,
     required this.controller,
     required this.label,
     required this.touch,
     this.secret = false,
+    this.revealable = false,
+    this.autofocus = false,
     this.maxLines = 1,
+    this.focusNode,
+    this.errorText,
+    this.helperText,
+    this.keyboardType,
+    this.textInputAction,
     this.onChanged,
     this.onSubmitted,
     this.prefixIcon,
@@ -121,425 +56,475 @@ class VField extends StatelessWidget {
   final TextEditingController controller;
   final String label;
   final VoidCallback touch;
-  final bool secret;
+  final bool secret, revealable, autofocus;
   final int maxLines;
+  final FocusNode? focusNode;
+  final String? errorText, helperText;
+  final TextInputType? keyboardType;
+  final TextInputAction? textInputAction;
   final ValueChanged<String>? onChanged, onSubmitted;
   final IconData? prefixIcon;
   final Widget? suffixIcon;
   @override
-  Widget build(BuildContext context) => TextField(
-    controller: controller,
-    decoration: InputDecoration(
-      labelText: label,
-      prefixIcon: prefixIcon != null
-          ? Icon(prefixIcon, size: 20, color: dimText)
-          : null,
-      suffixIcon: suffixIcon,
+  State<VField> createState() => _VFieldState();
+}
+
+class _VFieldState extends State<VField> {
+  bool revealed = false;
+  Timer? timer;
+
+  void toggle() {
+    widget.touch();
+    timer?.cancel();
+    setState(() => revealed = !revealed);
+    if (revealed) {
+      timer = Timer(const Duration(seconds: 20), () {
+        if (mounted) setState(() => revealed = false);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    // Its own node, so nearby text is not read as part of the label.
+    container: true,
+    child: TextField(
+      controller: widget.controller,
+      focusNode: widget.focusNode,
+      autofocus: widget.autofocus,
+      decoration: InputDecoration(
+        labelText: widget.label,
+        errorText: widget.errorText,
+        helperText: widget.helperText,
+        prefixIcon: widget.prefixIcon == null
+            ? null
+            : Icon(widget.prefixIcon, size: 20, color: dimText),
+        suffixIcon: widget.secret && widget.revealable
+            ? IconButton(
+                tooltip: revealed ? 'Hide' : 'Show for 20 seconds',
+                onPressed: toggle,
+                icon: Icon(
+                  revealed
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
+                ),
+              )
+            : widget.suffixIcon,
+      ),
+      obscureText: widget.secret && !revealed,
+      maxLines: widget.secret ? 1 : widget.maxLines,
+      keyboardType: widget.keyboardType,
+      textInputAction: widget.textInputAction,
+      autocorrect: false,
+      enableSuggestions: false,
+      enableIMEPersonalizedLearning: false,
+      onChanged: (value) {
+        widget.touch();
+        widget.onChanged?.call(value);
+      },
+      onSubmitted: widget.onSubmitted,
     ),
-    obscureText: secret,
-    maxLines: secret ? 1 : maxLines,
-    autocorrect: false,
-    enableSuggestions: false,
-    enableIMEPersonalizedLearning: false,
-    onChanged: (s) {
-      touch();
-      onChanged?.call(s);
-    },
-    onSubmitted: onSubmitted,
   );
 }
 
-// ─── Section card with icon and accent ───────────────────────────────────────
-
+/// A titled group on a page.
 class SectionCard extends StatelessWidget {
   const SectionCard({
     super.key,
     required this.title,
     required this.children,
     this.icon,
-    this.accentColor,
+    this.iconColor = dimText,
+    this.description,
   });
   final String title;
+  final String? description;
   final List<Widget> children;
   final IconData? icon;
-  final Color? accentColor;
+  final Color iconColor;
   @override
-  Widget build(BuildContext context) {
-    final color = accentColor ?? accent;
-    return Card(
-      margin: const EdgeInsets.only(bottom: 16),
-      color: panel,
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: const BorderSide(color: borderSubtle, width: 1),
-      ),
-      clipBehavior: Clip.antiAlias,
+  Widget build(BuildContext context) => Card(
+    margin: const EdgeInsets.only(bottom: 16),
+    child: Padding(
+      padding: const EdgeInsets.all(20),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 14),
-            decoration: const BoxDecoration(
-              border: Border(bottom: BorderSide(color: borderSubtle, width: 1)),
-            ),
-            child: Row(
-              children: [
-                if (icon != null) ...[
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: color.withAlpha(30),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(icon, size: 18, color: color),
-                  ),
-                  const SizedBox(width: 14),
-                ],
-                Expanded(
+          Row(
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 20, color: iconColor),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: Semantics(
+                  container: true,
+                  header: true,
                   child: Text(
                     title,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    style: const TextStyle(
+                      fontSize: 16,
                       fontWeight: FontWeight.w600,
-                      letterSpacing: 0.2,
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: children,
+          if (description != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              description!,
+              style: const TextStyle(color: dimText, height: 1.5),
+            ),
+          ],
+          const SizedBox(height: 16),
+          ...children,
+        ],
+      ),
+    ),
+  );
+}
+
+/// One quiet line of explanation.
+class InfoBox extends StatelessWidget {
+  const InfoBox({
+    super.key,
+    required this.text,
+    this.icon = Icons.info_outline_rounded,
+    this.color = dimText,
+  });
+  final String text;
+  final IconData icon;
+  final Color color;
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Padding(
+        padding: const EdgeInsets.only(top: 1),
+        child: Icon(icon, size: 18, color: color),
+      ),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Text(
+          text,
+          style: TextStyle(fontSize: 13.5, height: 1.45, color: color),
+        ),
+      ),
+    ],
+  );
+}
+
+/// What a page shows before it has any content.
+class EmptyState extends StatelessWidget {
+  const EmptyState({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.text,
+    this.actions = const [],
+  });
+  final IconData icon;
+  final String title, text;
+  final List<Widget> actions;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 48),
+    child: Column(
+      children: [
+        Icon(icon, size: 40, color: accent),
+        const SizedBox(height: 16),
+        Text(
+          title,
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 6),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Text(
+            text,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: dimText, height: 1.5),
+          ),
+        ),
+        if (actions.isNotEmpty) ...[
+          const SizedBox(height: 20),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 10,
+            runSpacing: 10,
+            children: actions,
+          ),
+        ],
+      ],
+    ),
+  );
+}
+
+/// A setting with its actions beside it, or below it on a narrow screen.
+class SettingRow extends StatelessWidget {
+  const SettingRow({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.description,
+    this.active = false,
+    this.actions = const [],
+  });
+  final IconData icon;
+  final String title, description;
+  final bool active;
+  final List<Widget> actions;
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final text = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Flexible(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (active) ...[const SizedBox(width: 8), const _OnBadge()],
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(
+            description,
+            style: const TextStyle(
+              color: dimText,
+              fontSize: 13.5,
+              height: 1.45,
             ),
           ),
         ],
+      );
+      final buttons = Wrap(spacing: 8, runSpacing: 8, children: actions);
+      final narrow = constraints.maxWidth < 560;
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Icon(icon, size: 20, color: active ? accent : dimText),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: narrow && actions.isNotEmpty
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [text, const SizedBox(height: 12), buttons],
+                    )
+                  : text,
+            ),
+            if (!narrow && actions.isNotEmpty) ...[
+              const SizedBox(width: 16),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: constraints.maxWidth * 0.55,
+                ),
+                child: buttons,
+              ),
+            ],
+          ],
+        ),
+      );
+    },
+  );
+}
+
+class _OnBadge extends StatelessWidget {
+  const _OnBadge();
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+    decoration: BoxDecoration(
+      color: successColor.withAlpha(28),
+      borderRadius: BorderRadius.circular(6),
+    ),
+    child: const Text(
+      'On',
+      style: TextStyle(
+        color: successColor,
+        fontSize: 11.5,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
+  );
+}
+
+/// A switch whose text lines up with the rest of its card.
+class SettingSwitch extends StatelessWidget {
+  const SettingSwitch({
+    super.key,
+    required this.title,
+    required this.value,
+    required this.onChanged,
+    this.subtitle,
+  });
+  final String title;
+  final String? subtitle;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+  @override
+  Widget build(BuildContext context) => SwitchListTile(
+    contentPadding: EdgeInsets.zero,
+    // A highlight would end flush with the text, because there is no padding.
+    hoverColor: Colors.transparent,
+    value: value,
+    onChanged: onChanged,
+    title: Text(title),
+    subtitle: subtitle == null ? null : Text(subtitle!),
+  );
+}
+
+/// First letter of a login, or a note icon.
+class EntryAvatar extends StatelessWidget {
+  const EntryAvatar({super.key, required this.entry, this.size = 40});
+  final VaultEntry entry;
+  final double size;
+  @override
+  Widget build(BuildContext context) {
+    final note = entry.kind == EntryKind.note;
+    final color = note ? noteColor : accent;
+    final icon = note
+        ? (entry.totp.isNotEmpty && entry.notes.isEmpty
+              ? Icons.timer_outlined
+              : Icons.notes_rounded)
+        : null;
+    return ExcludeSemantics(
+      child: Container(
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: color.withAlpha(28),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: icon != null
+            ? Icon(icon, color: color, size: size / 2)
+            : Text(
+                entry.title.characters.first.toUpperCase(),
+                style: TextStyle(
+                  color: color,
+                  fontSize: size * 0.42,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
       ),
     );
   }
 }
 
-// ─── Info box helper ─────────────────────────────────────────────────────────
-
-class InfoBox extends StatelessWidget {
-  const InfoBox({super.key, required this.text});
-  final String text;
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(12),
-    decoration: BoxDecoration(
-      color: surface,
-      borderRadius: BorderRadius.circular(10),
-    ),
-    child: Text(text, style: const TextStyle(fontSize: 13, color: dimText)),
-  );
-}
-
-// ─── Unlock choice ───────────────────────────────────────────────────────────
-
-class UnlockChoice {
-  const UnlockChoice(this.value, this.usePassword);
-  final String value;
-  final bool usePassword;
-}
-
-// ─── Transfer code dialog ────────────────────────────────────────────────────
-
-class TransferCodeDialog extends StatefulWidget {
-  const TransferCodeDialog({super.key, required this.touch});
-  final VoidCallback touch;
-  @override
-  State<TransferCodeDialog> createState() => _TransferCodeDialogState();
-}
-
-class _TransferCodeDialogState extends State<TransferCodeDialog> {
-  final input = TextEditingController();
-  @override
-  void dispose() {
-    input.clear();
-    input.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: dialogTitle('Receive transfer', Icons.sync_alt_rounded),
-    content: SizedBox(
-      width: 480,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const InfoBox(
-              text: 'Paste the full private code from the sending device. For a file transfer, you will choose its encrypted .svx file next.',
-            ),
-            const SizedBox(height: 16),
-            VField(
-              controller: input,
-              label: 'Full private transfer code',
-              touch: widget.touch,
-              maxLines: 4,
-            ),
-          ],
-        ),
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.pop(context, input.text.trim()),
-        child: const Text('Continue'),
-      ),
-    ],
-  );
-}
-
-// ─── Backup credentials dialog ───────────────────────────────────────────────
-
-class BackupCredentials extends StatefulWidget {
-  const BackupCredentials({
+/// One line in the vault list.
+class EntryRow extends StatelessWidget {
+  const EntryRow({
     super.key,
-    required this.bundle,
-    required this.touch,
+    required this.entry,
+    required this.onTap,
+    required this.onCopy,
   });
-  final VaultBundle bundle;
-  final VoidCallback touch;
+  final VaultEntry entry;
+  final VoidCallback onTap, onCopy;
   @override
-  State<BackupCredentials> createState() => _BackupCredentialsState();
-}
-
-class _BackupCredentialsState extends State<BackupCredentials> {
-  final input = TextEditingController();
-  late bool password = widget.bundle.passwordSlot != null;
-  String? error;
-  @override
-  void dispose() {
-    input.clear();
-    input.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: dialogTitle('Unlock selected backup', Icons.lock_open_rounded),
-    content: SizedBox(
-      width: 440,
-      child: Column(
+  Widget build(BuildContext context) {
+    final note = entry.kind == EntryKind.note;
+    final detail = entry.username.isNotEmpty
+        ? entry.username
+        : note
+        ? 'Secure note'
+        : 'No username';
+    return ListTile(
+      minTileHeight: 68,
+      contentPadding: const EdgeInsets.only(left: 14, right: 8),
+      leading: EntryAvatar(entry: entry),
+      title: Text(
+        entry.title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+      ),
+      subtitle: Text(
+        detail,
+        // Reads the icons after the name instead of before it.
+        semanticsLabel: [
+          detail,
+          if (entry.favorite) 'favorite',
+          if (entry.totp.isNotEmpty) 'has a 2FA code',
+          if (entry.attachments.isNotEmpty) 'has files',
+        ].join(', '),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const InfoBox(
-            text: 'Choose the credentials that were active when this backup was exported. A key file contains the key, not the vault data.',
-          ),
-          const SizedBox(height: 16),
-          if (widget.bundle.passwordSlot != null)
-            SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(value: true, label: Text('Password')),
-                ButtonSegment(value: false, label: Text('Secure key')),
-              ],
-              selected: {password},
-              onSelectionChanged: (v) {
-                input.clear();
-                setState(() => password = v.first);
-              },
-            ),
-          const SizedBox(height: 16),
-          VField(
-            controller: input,
-            label: password ? 'Backup unlock password' : 'Backup secure key',
-            secret: true,
-            touch: widget.touch,
-            prefixIcon: password ? Icons.password : Icons.key,
-          ),
-          if (!password)
-            TextButton.icon(
-              icon: const Icon(Icons.upload_file),
-              label: const Text('Import master-key .txt file'),
-              onPressed: () async {
-                try {
-                  final key = await pickMasterKey();
-                  if (key == null) return;
-                  try {
-                    if (mounted) {
-                      input.text = key.display();
-                      widget.touch();
-                    }
-                  } finally {
-                    key.destroy();
-                  }
-                } catch (_) {
-                  if (mounted) {
-                    setState(
-                      () => error = 'Could not read a complete master key from that file.',
-                    );
-                  }
-                }
-              },
-            ),
-          if (error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(error!, style: const TextStyle(color: dangerColor)),
-            ),
+          if (entry.attachments.isNotEmpty)
+            const _Marker(Icons.attach_file_rounded, 'Has files'),
+          if (entry.totp.isNotEmpty)
+            const _Marker(Icons.timer_outlined, 'Has a 2FA code'),
+          if (entry.favorite)
+            const _Marker(Icons.star_rounded, 'Favorite', color: accent),
+          if (entry.password.isNotEmpty && !note)
+            IconButton(
+              tooltip: 'Copy password',
+              icon: const Icon(Icons.copy_rounded, size: 19),
+              onPressed: onCopy,
+            )
+          else
+            const SizedBox(width: 8),
         ],
       ),
+      onTap: onTap,
+    );
+  }
+}
+
+class _Marker extends StatelessWidget {
+  const _Marker(this.icon, this.label, {this.color = dimText});
+  final IconData icon;
+  final String label;
+  final Color color;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 4),
+    child: ExcludeSemantics(
+      child: Tooltip(
+        message: label,
+        child: Icon(icon, size: 18, color: color),
+      ),
     ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: () =>
-            Navigator.pop(context, UnlockChoice(input.text, password)),
-        child: const Text('Verify credentials'),
-      ),
-    ],
   );
 }
 
-// ─── Merge dialog ────────────────────────────────────────────────────────────
-
-class MergeChoice {
-  const MergeChoice(this.conflicts, this.deletions);
-  final bool conflicts, deletions;
-}
-
-class MergeDialog extends StatefulWidget {
-  const MergeDialog({super.key, required this.preview});
-  final MergePreview preview;
-  @override
-  State<MergeDialog> createState() => _MergeDialogState();
-}
-
-class _MergeDialogState extends State<MergeDialog> {
-  bool conflicts = false, deletions = false;
-
-  Widget _badge(String label, int count, Color color, IconData icon) =>
-      Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: color.withAlpha(18),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: color.withAlpha(40)),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, size: 18, color: color),
-            const SizedBox(width: 10),
-            Text(
-              '$label: $count',
-              style: TextStyle(
-                color: color,
-                fontWeight: FontWeight.w600,
-                fontSize: 14,
-              ),
-            ),
-          ],
-        ),
-      );
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: dialogTitle('Review incoming changes', Icons.compare_arrows_rounded),
-    content: SizedBox(
-      width: 500,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _badge(
-              'Additions',
-              widget.preview.additions.length,
-              successColor,
-              Icons.add_circle_outline,
-            ),
-            if (widget.preview.additions.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(left: 12, bottom: 12),
-                child: Text(
-                  widget.preview.additions.take(20).join(', '),
-                  style: const TextStyle(fontSize: 13, color: dimText),
-                ),
-              ),
-            _badge(
-              'Conflicts',
-              widget.preview.conflicts.length,
-              warningColor,
-              Icons.warning_amber_rounded,
-            ),
-            if (widget.preview.conflicts.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(left: 12, bottom: 4),
-                child: Text(
-                  widget.preview.conflicts.take(20).join(', '),
-                  style: const TextStyle(fontSize: 13, color: dimText),
-                ),
-              ),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              value: conflicts,
-              onChanged: (v) => setState(() => conflicts = v ?? false),
-              title: const Text('Use incoming values for conflicts'),
-              subtitle: const Text(
-                'Off keeps local values, including local deletions.',
-              ),
-            ),
-            _badge(
-              'Incoming deletions',
-              widget.preview.deletions.length,
-              dangerColor,
-              Icons.remove_circle_outline,
-            ),
-            if (widget.preview.deletions.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(left: 12, bottom: 4),
-                child: Text(
-                  widget.preview.deletions.take(20).join(', '),
-                  style: const TextStyle(fontSize: 13, color: dimText),
-                ),
-              ),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              value: deletions,
-              onChanged: (v) => setState(() => deletions = v ?? false),
-              title: const Text('Apply incoming deletions'),
-            ),
-            const SizedBox(height: 8),
-            const InfoBox(
-              text: 'Local password unlock and integration settings are retained. This is a manual merge of a snapshot, not continuous synchronization.',
-            ),
-          ],
-        ),
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: () =>
-            Navigator.pop(context, MergeChoice(conflicts, deletions)),
-        child: const Text('Merge selected changes'),
-      ),
-    ],
-  );
-}
-
-// ─── OTP card with circular countdown ────────────────────────────────────────
-
+/// A live authenticator code. Tap anywhere on it to copy.
 class OtpCard extends StatefulWidget {
-  const OtpCard({super.key, required this.entry, required this.copy});
+  const OtpCard({
+    super.key,
+    required this.entry,
+    required this.copy,
+    this.showAccount = true,
+  });
   final VaultEntry entry;
   final Future<void> Function(String) copy;
+  final bool showAccount;
   @override
   State<OtpCard> createState() => _OtpCardState();
 }
@@ -547,7 +532,7 @@ class OtpCard extends StatefulWidget {
 class _OtpCardState extends State<OtpCard> {
   TotpConfig? config;
   Timer? timer;
-  String code = '••••••';
+  String? code, problem;
   int remaining = 0;
   int generation = 0;
   @override
@@ -567,7 +552,7 @@ class _OtpCardState extends State<OtpCard> {
     timer?.cancel();
     config?.destroy();
     config = null;
-    code = '••••••';
+    code = problem = null;
     remaining = 0;
     try {
       config = TotpConfig.parse(widget.entry.totp);
@@ -577,7 +562,7 @@ class _OtpCardState extends State<OtpCard> {
         (_) => unawaited(_tick()),
       );
     } catch (_) {
-      code = 'Invalid secret';
+      problem = 'Invalid secret';
     }
   }
 
@@ -591,12 +576,16 @@ class _OtpCardState extends State<OtpCard> {
       if (mounted && generation == epoch) {
         setState(() {
           code = value;
+          problem = null;
           remaining = c.remaining(time);
         });
       }
     } catch (_) {
       if (mounted && generation == epoch) {
-        setState(() => code = 'Code unavailable');
+        setState(() {
+          code = null;
+          problem = 'Code unavailable';
+        });
       }
     }
   }
@@ -606,89 +595,98 @@ class _OtpCardState extends State<OtpCard> {
     generation++;
     timer?.cancel();
     config?.destroy();
-    code = '';
+    code = null;
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final isLow = remaining <= 5;
-    final progressColor = isLow ? dangerColor : accent;
+    final low = remaining <= 5;
+    final color = low ? warningColor : accent;
     final period = config?.period ?? 30;
-    final progress = remaining.clamp(0, period) / period;
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(
-        color: panel,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: borderSubtle),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 48,
-              height: 48,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  SizedBox(
-                    width: 48,
-                    height: 48,
-                    child: CircularProgressIndicator(
-                      value: progress,
-                      strokeWidth: 3,
-                      color: progressColor,
-                      backgroundColor: borderSubtle,
-                    ),
-                  ),
-                  Text(
-                    '${remaining}s',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: isLow ? dangerColor : dimText,
-                    ),
-                  ),
-                ],
+    final value = code;
+    final copy = value == null ? null : () => unawaited(widget.copy(value));
+    final half = (value?.length ?? 0) ~/ 2;
+    return Card(
+      child: InkWell(
+        onTap: copy,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 10, 14),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (widget.showAccount) ...[
+                      Text(
+                        widget.entry.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                        ),
+                      ),
+                      if (widget.entry.username.isNotEmpty)
+                        Text(
+                          widget.entry.username,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: dimText, fontSize: 13),
+                        ),
+                      const SizedBox(height: 6),
+                    ],
+                    if (problem != null)
+                      Text(problem!, style: const TextStyle(color: dangerColor))
+                    else
+                      Text(
+                        value == null
+                            ? '••• •••'
+                            : '${value.substring(0, half)} ${value.substring(half)}',
+                        semanticsLabel: value?.split('').join(' '),
+                        style: monoText.copyWith(
+                          fontSize: 24,
+                          letterSpacing: 2,
+                          color: low && value != null ? warningColor : null,
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    widget.entry.title,
-                    style: const TextStyle(fontSize: 13, color: dimText),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+              if (value != null) ...[
+                const SizedBox(width: 8),
+                SizedBox.square(
+                  dimension: 34,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      CircularProgressIndicator(
+                        value: remaining.clamp(0, period) / period,
+                        strokeWidth: 2.5,
+                        color: color,
+                        backgroundColor: borderSubtle,
+                      ),
+                      Center(
+                        child: Text(
+                          '${remaining}s',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: low ? warningColor : dimText,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    code,
-                    style: const TextStyle(
-                      fontFamily: 'LocalMono',
-                      fontSize: 24,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 4,
-                    ),
-                  ),
-                ],
+                ),
+              ],
+              IconButton(
+                tooltip: 'Copy authenticator code',
+                onPressed: copy,
+                icon: const Icon(Icons.copy_rounded, size: 19),
               ),
-            ),
-            IconButton(
-              tooltip: 'Copy authenticator code',
-              onPressed: config == null ? null : () => widget.copy(code),
-              icon: const Icon(Icons.copy, size: 20),
-              style: IconButton.styleFrom(
-                backgroundColor: accentDim,
-                foregroundColor: accent,
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
