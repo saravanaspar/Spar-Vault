@@ -1,6 +1,6 @@
 # Spar Vault — Offline Password Manager
 
-**Spar Vault** is a free, open-source password manager and TOTP authenticator for **Android, Windows, Linux, macOS, and the web**. It stores logins, secure notes, authenticator secrets, and attachments in an encrypted vault on your device. Built with Flutter and Dart, it requires no account and includes no telemetry. Devices can sync through a server that you host yourself; without one, nothing leaves your device.
+**Spar Vault** is a free, open-source password manager and TOTP authenticator for **Android, Windows, Linux, and the web**. It stores logins, secure notes, authenticator secrets, and attachments in an encrypted vault on your device. Built with Flutter and Dart, it requires no account and includes no telemetry. Devices can sync through a server that you host yourself; without one, nothing leaves your device.
 
 [Download the latest release](https://github.com/saravanaspar/Spar-Vault/releases/latest) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
@@ -18,7 +18,7 @@ Get the files and `SHA256SUMS.txt` from the [GitHub releases page](https://githu
 | Android | `Spar_Vault_<version>_Android.apk` | Open the APK on your device to install it. An `Android_Test.apk` asset is a debug-signed test build. |
 | Windows x64 | `Spar_Vault_<version>_Windows_x64.zip` | Extract the entire bundle and launch `Spar_Vault/sable_vault.exe`. Keep its libraries and data folder beside it. |
 | Linux x64 | `Spar_Vault_<version>_Linux_x64.tar.gz` | Extract the bundle and launch `Spar_Vault/sable_vault`. GTK3, libfido2, and OpenSSL runtime libraries are required. |
-| macOS | `Spar_Vault_<version>_macOS.zip` | Extract the bundle and open the included `.app`. Default CI builds are ad-hoc signed and not notarized. |
+| macOS | None | Not part of releases. You can [build it from the source](#building). |
 | Web | `Spar_Vault_<version>_Web.zip` | A static site for your own HTTPS host. See [hosting](CONTRIBUTING.md#hosting-the-web-vault). |
 | Chrome and Edge extension | `Spar_Vault_<version>_Browser_Extension.zip` | Extract it and follow `browser/README.md`. |
 
@@ -144,9 +144,9 @@ Open `http://127.0.0.1:8080`. Keep the same hostname and port because browser st
 
 ## Releases
 
-The [build workflow](.github/workflows/build-release.yml) analyzes and tests the project, then builds Android, Windows, Linux, macOS, and the web app, which it also checks in Chrome. After all checks pass on `main`, a new application version is tagged and its bundles are published with SHA-256 checksums. Documentation and repository CI-tooling updates run the same checks and leave an already published version unchanged. Published version tags are not overwritten.
+The [build workflow](.github/workflows/build-release.yml) analyzes and tests the project, then builds Android, Windows, Linux, and the web app, which it also checks in Chrome. After all checks pass on `main`, a new application version is tagged and its bundles are published with SHA-256 checksums. Documentation and repository CI-tooling updates run the same checks and leave an already published version unchanged. Published version tags are not overwritten.
 
-Android CI artifacts are labelled **Android_Test** when release signing secrets are absent. Windows bundles are unsigned; default macOS CI bundles are ad-hoc signed and not notarized, so their System lock requires production signing. See [release configuration](CONTRIBUTING.md#releases) for signing requirements.
+Android CI artifacts are labelled **Android_Test** when release signing secrets are absent. Windows bundles are unsigned. macOS is not built or tested in CI. See [release configuration](CONTRIBUTING.md#releases) for signing requirements.
 
 ## Documentation and contributions
 

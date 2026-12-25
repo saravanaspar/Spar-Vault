@@ -2,6 +2,12 @@
 
 Notable changes to Spar Vault are recorded here, newest first. The entries below summarize the recorded source updates from 0.2.0 onward.
 
+## Unreleased
+
+### Changed
+
+- Releases after 0.2.10 no longer include a macOS app. It can still be built from the source.
+
 ## 0.2.10
 
 ### Added
